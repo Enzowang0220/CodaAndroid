@@ -27,10 +27,10 @@ internal fun PlaybackSourcePicker(model: CodaModel, track: Track, onDismiss: () 
     val scripts by controls.customSources.collectAsStateWithLifecycle()
     val grants by controls.grants.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
-    SettingsSheet(settingsBackground(false), atRoot = true, dismiss = onDismiss, title = "音源优选") {
+    SettingsSheet(settingsBackground(false), atRoot = true, dismiss = onDismiss, title = "音源优选") { close ->
         key(plugins, accounts, scripts, grants, musicAccounts.directory.disabled) {
             PlaybackPickerContent(controls, track, model.playbackQuality, musicAccounts, scripts, list,
-                qualitySettings = { PlaybackQualitySettings(model) }, onDismiss = onDismiss)
+                qualitySettings = { PlaybackQualitySettings(model) }, onDismiss = close)
         }
     }
 }

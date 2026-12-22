@@ -23,8 +23,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -125,10 +123,8 @@ private fun SimilarSongsContent(track: Track, model: CodaModel, dismiss: () -> U
             DiscoveryState(error = error.localizedMessage ?: "相似歌曲加载失败")
         }
     }
-    val window = LocalWindowInfo.current.containerSize
-    val tablet = with(LocalDensity.current) { TabletBrowseLayout.forWindow(window.width.toDp(), window.height.toDp()) }
     val provider = track.playbackProvider
-    if (tablet == null && provider != null) {
+    if (!LocalWideBrowse.current && provider != null) {
         TrackCodaOverlayVisibility()
         CodaThemedDialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
             CodaMenuHost(Modifier.fillMaxSize(), isolateScene = true) {

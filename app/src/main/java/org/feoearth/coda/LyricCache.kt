@@ -33,9 +33,9 @@ internal data class LyricRequest(
         } + (recording.resume?.let { "\u0000pending/${it.digest}" } ?: "")
 }
 
-// Independent of the wire parser. An older ranking is a usable preview,
-// including offline, but is not evidence that all better sources were tried.
-private const val RANKING_VERSION = 3
+// Keep earlier rankings as previews, including offline. Version 3 could skip
+// lyric providers when general search or automatic audio selection was off.
+private const val RANKING_VERSION = 4
 
 internal data class CachedLyrics(
     val selection: LyricSelection, val savedAt: Long, val outdated: Boolean = false,

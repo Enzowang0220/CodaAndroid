@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Ported from Coda 0.1.5 PhoneCoverFlow.swift, IOSMainWindow.swift, and GlassTabBar.swift.
+// Ported from Coda 0.1.5 PhoneCoverFlow.swift with landscape controls from 0.1.7 IOSMainWindow.swift and GlassTabBar.swift.
 package org.feoearth.coda
 
-import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,28 +10,23 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,14 +42,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,7 +81,6 @@ internal enum class LandscapeShortcut(
 internal object LandscapeChromeMetrics {
     val barHeight: Dp = 52.dp
     val bottomInset: Dp = 12.dp
-    val sideInset: Dp = 18.dp
     val clearance: Dp = barHeight + bottomInset
 }
 
@@ -287,22 +277,6 @@ internal object CoverFlowItemBuilders {
         )
     }
 
-    fun albums(entries: List<CatalogEntry>): List<CoverFlowItem> = entries.map { entry ->
-        val countPart = entry.knownTrackCount?.let { "$it 首歌" }
-        val subtitle = listOfNotNull(
-            entry.subtitle.takeIf { it.isNotBlank() },
-            countPart,
-        ).joinToString(" · ").ifBlank { entry.provider.label }
-        CoverFlowItem(
-            id = "${entry.provider.name}:album:${entry.id}:${entry.remoteKey.orEmpty()}",
-            artwork = entry.artwork,
-            title = entry.title,
-            subtitle = subtitle,
-            providers = listOf(entry.provider),
-            target = CoverFlowTarget.Album(entry),
-        )
-    }
-
     fun songs(
         tracks: List<Track>,
         fallbackCover: String? = null,
@@ -354,10 +328,9 @@ internal fun resolvedDisplayedDark(
  * never double-slide or flash behind Cover Flow.
  */
 internal fun shouldSuppressUnderlyingPageTransition(
-    sidebar: Boolean,
     reducedMotion: Boolean,
     coverFlowOwnsTransition: Boolean,
-): Boolean = sidebar || reducedMotion || coverFlowOwnsTransition
+): Boolean = reducedMotion || coverFlowOwnsTransition
 
 internal data class CoverFlowExitSnapshot(
     val row: List<CoverFlowItem>,
@@ -535,7 +508,8 @@ internal fun PhoneCoverFlowHost(
     model: CodaModel,
     destination: PhoneDestination,
     page: CoverFlowPage,
-    collectionTracks: List<Track>? = null,
+    songSource: CoverFlowSongSource? = null,
+    albumProvider: MusicProvider? = null,
     previousPage: CoverFlowPage?,
     focusStore: CoverFlowFocusStore,
     controls: PhoneCoverFlowControls,
@@ -549,6 +523,7 @@ internal fun PhoneCoverFlowHost(
     pageAfterShortcut: (LandscapeShortcut) -> CoverFlowPage?,
     modifier: Modifier = Modifier,
 ) {
+    val wide = LocalWideBrowse.current
     val floorColor = CoverFlowReflection.floorColor(darkTheme)
     val playback = rememberCoverFlowPlayback(model)
     val flipState = rememberCoverFlowFlipState()
@@ -575,7 +550,7 @@ internal fun PhoneCoverFlowHost(
 
     val enabledProviders = model.musicAccounts.providers
     val cloudRoute = (displayedPage as? CoverFlowPage.Songs)?.destination?.takeIf { it.page == PhonePage.Cloud }
-    val scriptClouds = enabledProviders.filter { PluginHub.supports(it, "coda.cloud@1", "getCloudTracks") }
+    val scriptClouds = enabledProviders.filter { !wide && PluginHub.supports(it, "coda.cloud@1", "getCloudTracks") }
         .associateWith { p ->
             androidx.compose.runtime.key(p) { rememberScriptCloud(p, model.musicAccounts.generation(p),
                 cloudRoute != null && (cloudRoute.platform == null || cloudRoute.platform == p)) }
@@ -620,16 +595,18 @@ internal fun PhoneCoverFlowHost(
             )
         }
         CoverFlowPage.Albums -> {
-            val collected = model.aggregateCollections.albums
+            val collected = model.aggregateCollections.albumsFor(albumProvider)
             CoverFlowResolvedRow(
                 title = labels.getString(R.string.nav_all_saved),
-                items = CoverFlowItemBuilders.collectedAlbums(collected),
+                items = CoverFlowItemBuilders.collectedAlbums(collected, albumProvider),
                 loading = model.aggregateCollections.isLoading && collected.isEmpty(),
                 emptyMessage = labels.getString(R.string.nav_no_saved_albums),
             )
         }
         is CoverFlowPage.Songs -> {
             val dest = targetPage.destination
+            val source = songSource?.takeIf { targetPage == page }
+            val displayedTracks = source?.tracks
             val entry = dest.collection
             if (entry != null) {
                 val content = model.collectionContent(entry)
@@ -637,7 +614,7 @@ internal fun PhoneCoverFlowHost(
                 CoverFlowResolvedRow(
                     title = content.details.title?.takeIf { it.isNotBlank() } ?: entry.title,
                     items = CoverFlowItemBuilders.songs(
-                        tracks = collectionTracks?.takeIf { targetPage == page } ?: content.tracks,
+                        tracks = displayedTracks ?: content.tracks,
                         fallbackCover = content.details.artwork ?: entry.artwork,
                         source = sourceId,
                     ),
@@ -646,8 +623,7 @@ internal fun PhoneCoverFlowHost(
                 )
             } else when (dest.page) {
                 PhonePage.LikedSongs -> {
-                    val lists = likedPlaylists(model).map { model.collectionContent(it).tracks }
-                    val tracks = mergeLikedTracks(lists)
+                    val tracks = displayedTracks ?: mergeLikedTracks(likedPlaylists(model).map { model.collectionContent(it).tracks })
                     CoverFlowResolvedRow(
                         title = labels.getString(R.string.nav_liked),
                         items = CoverFlowItemBuilders.songs(tracks),
@@ -670,7 +646,7 @@ internal fun PhoneCoverFlowHost(
                     }
                     CoverFlowResolvedRow(
                         title = home.songBlock(provider, dest.songSlot)?.title ?: page.titleFor(provider),
-                        items = CoverFlowItemBuilders.songs(songs.tracks),
+                        items = CoverFlowItemBuilders.songs(displayedTracks ?: songs.tracks),
                         loading = songs.loading && songs.tracks.isEmpty(),
                         emptyMessage = labels.getString(R.string.nav_no_tracks),
                     )
@@ -678,7 +654,7 @@ internal fun PhoneCoverFlowHost(
                 PhonePage.OnlineHistory -> {
                     val recentProviders = enabledProviders.filter { it.hasOnlineHistory && (dest.platform == null || dest.platform == it) }
                     val states = recentProviders.map { model.listeningContent(ListeningPeriod.Recent, it) }
-                    val tracks = recentSongs(states)
+                    val tracks = displayedTracks ?: recentSongs(states)
                     CoverFlowResolvedRow(
                         title = labels.getString(R.string.nav_recents),
                         items = CoverFlowItemBuilders.songs(tracks),
@@ -688,17 +664,17 @@ internal fun PhoneCoverFlowHost(
                 }
                 PhonePage.History -> CoverFlowResolvedRow(
                     title = labels.getString(R.string.nav_recents),
-                    items = CoverFlowItemBuilders.songs(model.history),
+                    items = CoverFlowItemBuilders.songs(displayedTracks ?: model.history),
                     loading = false,
                     emptyMessage = labels.getString(R.string.nav_recent_empty),
                 )
                 PhonePage.Cloud -> {
-                    val tracks = buildList {
+                    val tracks = displayedTracks ?: buildList {
                         for (p in enabledProviders) {
                             if (dest.platform == null || dest.platform == p) addAll(scriptClouds[p]?.page?.files.orEmpty().mapNotNull { it.track })
                         }
                     }
-                    val loading = scriptClouds.values.any { it.busy }
+                    val loading = if (wide) source?.loading != false else scriptClouds.values.any { it.busy }
                     CoverFlowResolvedRow(
                         title = labels.getString(R.string.nav_cloud_title),
                         items = CoverFlowItemBuilders.songs(tracks),
@@ -707,10 +683,11 @@ internal fun PhoneCoverFlowHost(
                     )
                 }
                 PhonePage.Downloads -> {
-                    val tracks = downloads.map(OfflineAudioRecord::track)
+                    val records = source?.downloads ?: downloads
+                    val tracks = records.map(OfflineAudioRecord::track)
                     CoverFlowResolvedRow(
                         title = labels.getString(R.string.nav_my_downloads),
-                        items = CoverFlowItemBuilders.songs(tracks, downloads = downloads),
+                        items = CoverFlowItemBuilders.songs(tracks, downloads = records),
                         loading = false,
                         emptyMessage = labels.getString(R.string.nav_no_downloads),
                     )
@@ -1161,15 +1138,16 @@ internal fun PhoneCoverFlowHost(
             }
         }
 
-        // Centered top title bar, level with the floating landscape back button.
+        // Keep long titles clear of both the account pill and the two trailing buttons.
+        val titleInset = if (wide) 180.dp else LocalLandscapeSideInset.current + 56.dp
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(coverFlowHorizontalWindowInsets())
+                .then(if (wide) Modifier.windowInsetsPadding(coverFlowHorizontalWindowInsets()) else Modifier)
                 .padding(
-                    top = 6.dp,
-                    start = LandscapeChromeMetrics.sideInset + 56.dp,
-                    end = LandscapeChromeMetrics.sideInset + 56.dp,
+                    top = if (wide) 8.dp else 6.dp,
+                    start = titleInset,
+                    end = titleInset,
                 )
                 .heightIn(min = 44.dp)
                 .graphicsLayer { alpha = titleAlpha.value },
@@ -1204,115 +1182,24 @@ internal fun LandscapeChromeBar(
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(insets)
-            .padding(
-                start = LandscapeChromeMetrics.sideInset,
-                end = LandscapeChromeMetrics.sideInset,
-                bottom = LandscapeChromeMetrics.bottomInset,
-            ),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        Row(
-            modifier = Modifier.height(LandscapeChromeMetrics.barHeight),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LandscapeShortcutGroup(LandscapeShortcut.leading, current, onSelect, compact)
-            Box(Modifier.weight(1f).widthIn(max = 440.dp).zIndex(1f)) {
-                PhoneMiniPlayer(model, shared, openPlayer, landscape = true, compact = compact)
-            }
-            LandscapeShortcutGroup(LandscapeShortcut.trailing, current, onSelect, compact)
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val inset = LocalLandscapeSideInset.current
+        val metrics = remember(maxWidth, inset) { LandscapeBarMetrics(maxWidth, inset, phone = true) }
+        LandscapeCapsules(insets.only(WindowInsetsSides.Bottom), metrics, current ?: LandscapeShortcut.Home, onSelect) {
+            PhoneMiniPlayer(model, shared, openPlayer, landscape = true, compact = compact)
         }
     }
 }
 
 @Composable
-private fun LandscapeShortcutGroup(
-    shortcuts: List<LandscapeShortcut>,
-    current: LandscapeShortcut?,
-    onSelect: (LandscapeShortcut) -> Unit,
-    compact: Boolean,
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        shortcuts.forEach { item ->
-            val isCurrent = item == current
-            val label = stringResource(item.title)
-            val interaction = remember { MutableInteractionSource() }
-            FloatingGlassSurface(
-                modifier = Modifier
-                    .size(if (compact) 40.dp else 44.dp)
-                    .semantics {
-                        contentDescription = label
-                        selected = isCurrent
-                    }
-                    .clickable(
-                        interactionSource = interaction,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = { onSelect(item) },
-                    ),
-                shape = CircleShape,
-                role = GlassRole.Floating,
-            ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = null,
-                        tint = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Floating circular glass back button at top-left in phone landscape mode (`IOSMainWindow.swift`).
- */
-@Composable
-internal fun LandscapeBackButton(
-    visible: Boolean,
-    insets: WindowInsets,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+internal fun LandscapeBackButton(visible: Boolean, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val reduced = LocalReducedMotion.current
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150)),
-        modifier = modifier
-            .windowInsetsPadding(insets)
-            .padding(start = LandscapeChromeMetrics.sideInset, top = 6.dp),
+        enter = fadeIn(tween(if (reduced) 0 else 180)),
+        exit = fadeOut(tween(if (reduced) 0 else 150)),
+        modifier = modifier.padding(start = LocalLandscapeSideInset.current, top = 6.dp),
     ) {
-        val interaction = remember { MutableInteractionSource() }
-        FloatingGlassSurface(
-            modifier = Modifier
-                .size(44.dp)
-                .semantics { contentDescription = "返回" }
-                .clickable(
-                    interactionSource = interaction,
-                    indication = null,
-                    role = Role.Button,
-                    onClick = onBack,
-                ),
-            shape = CircleShape,
-            role = GlassRole.Floating,
-        ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-        }
+        TabletBackButton(onBack)
     }
 }

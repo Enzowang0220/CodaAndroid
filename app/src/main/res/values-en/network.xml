@@ -121,12 +121,13 @@
     <string name="network_calls_note">Preloading, probing, automatic source selection and reports can use extra data or service quota. These switches control requests from Coda. Plugins with credentials and network access can still send their own requests and change account data.</string>
     <string name="network_search">Search</string>
     <string name="network_playback">Playback</string>
+    <string name="network_lyrics_note">Fetch lyrics and use song titles and artist names to find matching lyrics across platforms, even when search and automatic audio source selection are off.</string>
     <string name="network_lyrics">Lyrics</string>
     <string name="network_mutations">Favorites and editing</string>
     <string name="network_reports">Report listening history</string>
     <string name="network_upload">Upload to cloud storage</string>
     <string name="network_prefetch">Preload</string>
-    <string name="network_automatic">Choose sources automatically</string>
+    <string name="network_automatic">Choose audio sources automatically</string>
     <string name="network_probe">Probe resources</string>
     <string name="network_download">Allow downloads</string>
 

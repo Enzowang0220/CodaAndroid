@@ -80,7 +80,8 @@ internal fun PluginPermissionEditor(
     if (features.isNotEmpty()) SettingsSection(stringResource(R.string.network_calls), footer = stringResource(R.string.network_calls_note)) {
         features.forEach { feature ->
             SettingsToggle(featureNames[feature]?.let { stringResource(it) } ?: feature, feature !in grants.deniedFeatures,
-                change = { update(grants.withFeature(feature, it)) })
+                change = { update(grants.withFeature(feature, it)) },
+                subtitle = if (feature == "lyrics") stringResource(R.string.network_lyrics_note) else null)
         }
     }
     if ("net" in manifest.permissions) {

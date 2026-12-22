@@ -43,6 +43,25 @@ class LyricDiscoveryTest {
         override suspend fun artistAliases(provider: MusicProvider, id: Long, remoteId: String?) = emptyList<String>()
     }
 
+    @Test fun lyricsAloneCanUpgradeNativeLinesToQqWords() = runBlocking {
+        val plugin = PluginHub.installed.value.single { it.owns("qq") }
+        PluginHub.grant(plugin, plugin.grants.withFeature("search", false).withFeature("automatic", false))
+        assertFalse(PluginHub.supports(MusicProvider.QQ, PlatformCapability.Search))
+        assertFalse(PluginHub.allowed(MusicProvider.QQ, "automatic"))
+        val repo = LyricRepository(Gateway(), LyricCache(folder.newFolder()), { t, _ -> LocalLyricInputs(t, emptyMap()) })
+        val winner = repo.resolve(LyricRequest(song), true) {}.selection!!
+        assertEquals(LyricSource.QQ, winner.source)
+        assertTrue(winner.fullyTimed)
+
+        val checks = LyricSourceChecks {}
+        checks.online(LyricSource.QQ, false, LyricSource.Netease, ProviderLyricGateway())
+        assertTrue(LyricSource.QQ in checks.missing)
+        val current = PluginHub.installed.value.single { it.owns("qq") }
+        PluginHub.grant(current, current.grants.withFeature("lyrics", false))
+        assertFalse(LyricSource.QQ in LyricSource.online)
+        assertFalse(PluginHub.canMatchLyrics(MusicProvider.QQ))
+    }
+
     @Test fun aRecentUnreviewedCacheIsAPreviewAndDoesNotBlockRecompetition() = runBlocking {
         val cache = LyricCache(folder.newFolder())
         val old = plain.providerDocument(song.duration)
@@ -183,7 +202,7 @@ class LyricDiscoveryTest {
             LyricQuality.evaluate(oldDoc, song.duration), binding = request.recording.binding)
         cache.write(request.cacheKey, old, 1_000, reviewed = true)
         val file = root.resolve("matches-v3").listFiles()!!.single()
-        file.writeText(org.json.JSONObject(file.readText()).put("ranking", 2).toString())
+        file.writeText(org.json.JSONObject(file.readText()).put("ranking", 3).toString())
         val started = CompletableDeferred<Unit>()
         val gateway = object : Gateway() {
             override suspend fun search(source: LyricSource, keyword: String): List<LyricHit> {

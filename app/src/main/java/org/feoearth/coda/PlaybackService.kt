@@ -353,6 +353,7 @@ class PlaybackService : MediaLibraryService() {
     @Volatile private var runtimeReady = false
     private lateinit var lx: LxSource
     private lateinit var routes: PlaybackRouteMonitor
+    private var desktopLyrics: DesktopLyricController? = null
     private var bluetoothLyrics: BluetoothLyricController? = null
     private lateinit var routing: PlaybackRouting
     private lateinit var resolutionScheduler: PlaybackResolutionScheduler
@@ -604,8 +605,12 @@ class PlaybackService : MediaLibraryService() {
             .setShowPlayButtonIfPlaybackIsSuppressed(true)
             .build().also(callback::start)
         publisher = SystemMediaPublisher(this, requireNotNull(session), library, queue, playbackScope)
-        if (RuntimeSafety.mode.extensions) bluetoothLyrics = BluetoothLyricController(applicationContext, library.preferences, playbackScope,
-            { player }, queue::displayBluetoothLyric)
+        if (RuntimeSafety.mode.extensions) {
+            val source = ServiceLyricSource(applicationContext, library.preferences, playbackScope)
+            bluetoothLyrics = BluetoothLyricController(applicationContext, library.preferences, playbackScope,
+                { player }, queue::displayBluetoothLyric, source)
+            desktopLyrics = DesktopLyricController(applicationContext, library.preferences, playbackScope, { player }, source)
+        }
         playbackScope.launch {
             localMusic.revision.collect { revision ->
                 if (revision == 0L) return@collect
@@ -690,6 +695,7 @@ class PlaybackService : MediaLibraryService() {
                     publishQuality()
                 }
                 bluetoothLyrics?.onEvents(events)
+                desktopLyrics?.onEvents(events)
                 if (runtimeReady && sourceSwitch.preparing && player.playbackState == Player.STATE_READY) {
                     val actual = PlayerQuality.state.value.served?.quality
                     val stream = resources.lookup(itemId)
@@ -2249,6 +2255,8 @@ class PlaybackService : MediaLibraryService() {
             if (::serviceEvents.isInitialized) player.removeListener(serviceEvents)
             PlaybackDeck.detach(player)
         }
+        desktopLyrics?.close()
+        desktopLyrics = null
         bluetoothLyrics?.close()
         bluetoothLyrics = null
         publisher?.close()

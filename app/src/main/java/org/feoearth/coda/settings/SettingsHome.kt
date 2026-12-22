@@ -2,7 +2,12 @@
 package org.feoearth.coda
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -19,6 +24,28 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
+internal val LocalSettingsCategory = compositionLocalOf<SettingsPage?> { null }
+
+/** Use the actual pane width after hinges and insets. Leave room for larger text. */
+internal fun settingsSidebarWidth(available: Dp, fontScale: Float): Dp? {
+    val extra = (fontScale - 1f).coerceIn(0f, 1f)
+    if (available < (960 + extra * 240).dp) return null
+    return (available * .33f).coerceIn((320 + extra * 80).dp, 420.dp)
+}
+
+@Composable
+private fun Category(page: SettingsPage, content: @Composable () -> Unit) {
+    val current = LocalSettingsCategory.current
+    if (current == null) {
+        content()
+        return
+    }
+    val active = current == page
+    val highlight by animateColorAsState(if (active) MaterialTheme.colorScheme.primary.copy(alpha = .13f) else Color.Transparent,
+        tween(if (LocalReducedMotion.current) 0 else 150), label = "Settings selection")
+    Box(Modifier.drawBehind { if (highlight.alpha > 0f) drawRect(highlight) }.semantics { selected = active }) { content() }
+}
+
 /** The iOS 0.1.6 section order, with Android's extra destinations in their own domains. */
 @Composable
 internal fun SettingsHome(
@@ -34,7 +61,7 @@ internal fun SettingsHome(
                 SettingsDivider(withIcon = true)
                 PageLink(SettingsPage.Playback, SettingsIcons.Playback, navigate)
                 SettingsDivider(withIcon = true)
-                AutoMixSettingsLink { navigate(SettingsPage.AutoMix) }
+                Category(SettingsPage.AutoMix) { AutoMixSettingsLink { navigate(SettingsPage.AutoMix) } }
                 SettingsDivider(withIcon = true)
                 PageLink(SettingsPage.Lyrics, SettingsIcons.Lyrics, navigate)
             }
@@ -75,7 +102,9 @@ private fun PageLink(
     page: SettingsPage, icon: ImageVector, navigate: (SettingsPage) -> Unit,
     value: String? = null, badge: (@Composable () -> Unit)? = null,
 ) {
-    SettingsLine(page.displayTitle(), value, icon, kind = SettingsRowKind.Page, trailing = badge) { navigate(page) }
+    Category(page) {
+        SettingsLine(page.displayTitle(), value, icon, kind = SettingsRowKind.Page, trailing = badge) { navigate(page) }
+    }
 }
 
 @Composable

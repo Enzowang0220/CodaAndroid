@@ -90,7 +90,9 @@ internal class LyricsPresentation(
 internal val LocalLyricsPresentation = compositionLocalOf { LyricsPresentation(false, false, true, null) }
 
 @Composable
-internal fun LyricsPanel(model: CodaModel, track: Track?, state: LazyListState, controls: LyricControlsInsets) {
+internal fun LyricsPanel(
+    model: CodaModel, track: Track?, state: LazyListState, controls: LyricControlsInsets, sidebar: Boolean = false,
+) {
     val loading = model.lyricsStore.forTrack(track)
     val document = loading.document
     val lines = remember(document) { lyricDisplayRows(document?.lines.orEmpty()) }
@@ -98,7 +100,7 @@ internal fun LyricsPanel(model: CodaModel, track: Track?, state: LazyListState, 
         val plain = document?.plain
         if (plain != null) {
             SelectionContainer(Modifier.fillMaxSize().padding(bottom = controls.visible).verticalScroll(rememberScrollState())) {
-                Text(plain, Modifier.fillMaxWidth().padding(vertical = 24.dp), style = MaterialTheme.typography.headlineSmall)
+                Text(plain, Modifier.fillMaxWidth().padding(vertical = 24.dp), style = if (sidebar) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.headlineSmall)
             }
         } else Box(Modifier.fillMaxSize().padding(bottom = controls.visible)) {
             CenterMessage {
@@ -117,7 +119,9 @@ internal fun LyricsPanel(model: CodaModel, track: Track?, state: LazyListState, 
         return
     }
 
-    val simple = RuntimeSafety.mode.simpleGraphics
+    // The compact sidebar in Panels.swift advances by line. Empty ink timing lets
+    // LyricFrame sleep until the next boundary instead of requesting display frames.
+    val simple = sidebar || RuntimeSafety.mode.simpleGraphics
     val presentation = LocalLyricsPresentation.current
     val currentPresentation by rememberUpdatedState(presentation)
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
@@ -248,7 +252,7 @@ internal fun LyricsPanel(model: CodaModel, track: Track?, state: LazyListState, 
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val viewport = constraints.maxHeight
             val width = constraints.maxWidth
-            val focus = lyricViewportPadding(maxHeight, controls).calculateTopPadding()
+            val focus = if (sidebar) maxHeight / 2 else lyricViewportPadding(maxHeight, controls).calculateTopPadding()
             val showTranslation = model.showTranslation
             var positioned by remember(session) { mutableStateOf(false) }
             val anchors = remember(session) { mutableStateMapOf<Int, LyricRowAnchor>() }
@@ -265,7 +269,9 @@ internal fun LyricsPanel(model: CodaModel, track: Track?, state: LazyListState, 
                 derivedStateOf {
                     val live = currentFrame
                     val tap = feedback
-                    anchors[tap?.index ?: live.cursor.focus.coerceAtLeast(0)]?.let { location ->
+                    val index = tap?.index ?: live.cursor.focus.coerceAtLeast(0)
+                    if (sidebar) state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.size?.div(2)
+                    else anchors[index]?.let { location ->
                         location.offset(if (location.followsTime && tap == null) live.inkTime else 0.0)
                     }
                 }
@@ -349,7 +355,7 @@ internal fun LyricsPanel(model: CodaModel, track: Track?, state: LazyListState, 
                 state = state,
                 userScrollEnabled = visible,
                 contentPadding = PaddingValues(top = focus, bottom = maxHeight - focus),
-                verticalArrangement = Arrangement.spacedBy((25f * fontSize / 36f).dp),
+                verticalArrangement = Arrangement.spacedBy(if (sidebar) 0.dp else (25f * fontSize / 36f).dp),
             ) {
                 itemsIndexed(lines, key = { index, _ -> rowKeys[index] }) { index, line ->
                     val seek = {
@@ -362,7 +368,10 @@ internal fun LyricsPanel(model: CodaModel, track: Track?, state: LazyListState, 
                             browsing = false
                         }
                     }
-                    if (measurer == null) {
+                    if (sidebar) {
+                        TabletLyricRow(line, index in cursor.active || index == tapped, showTranslation, showRomanization,
+                            { motion.offset(index) }, seek)
+                    } else if (measurer == null) {
                         val text = listOfNotNull(line.text, line.romanization.takeIf { showRomanization },
                             line.translation.takeIf { showTranslation }).joinToString("\n")
                         Text(text, Modifier.fillMaxWidth().clickable(onClick = seek).padding(vertical = 8.dp),

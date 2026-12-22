@@ -6,6 +6,9 @@ import org.feoearth.coda.transfer.LocalTransferBack
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -20,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -46,7 +50,9 @@ internal fun AppSettings(
             overlay = overlay, dismissOverlay = plugins::dismissReview, stateKey = plugins::key, backPage = plugins::back,
             effects = { PluginOperationStatus(plugins.intake) }) { page, modifier, inset ->
             SettingsDestination(model, page, modifier, inset, bottom, openDownloads, plugins) { target ->
-                if (page == navigation.value) navigation.value = target
+                if (page == navigation.value || (page == SettingsPage.Overview && overlay == null)) {
+                    navigation.value = target
+                }
             }
         }
     }
@@ -76,29 +82,32 @@ internal fun SettingsNavigator(
             else -> navigateBack()
         }
     }
+    val atRoot = page == root && overlay == null && !(page == SettingsPage.Transfer && transferBack.value != null)
     val background = settingsBackground(wide)
     val cardColor = settingsCardColor(wide)
 
-    val content: @Composable () -> Unit = {
+    val content: @Composable (SettingsPage, Boolean, () -> Unit) -> Unit = { shown, split, done ->
         val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
         Column(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
-            SettingsToolbar(page, root, wide, close, if (overlay == null) dismiss else null)
-            val body = Modifier.weight(1f).fillMaxWidth()
+            SettingsToolbar(shown, root, wide, if (atRoot) done else close, if (overlay == null) done else null)
+            val body = Modifier.weight(1f).fillMaxWidth().clipToBounds()
             val renderPage: @Composable (SettingsPage) -> Unit = { destination ->
                 pageStates.SaveableStateProvider(stateKey(destination)) {
-                    val visible = destination == page
+                    val visible = destination == shown
                     val title = destination.displayTitle()
                     val semantics = if (visible) Modifier.semantics { paneTitle = title }
                         else Modifier.clearAndSetSemantics {}
                     val bodyInsets = if (wide) Modifier else Modifier.imePadding()
-                    destinationContent(destination, semantics.background(background).then(bodyInsets), if (wide) 24.dp else 20.dp)
+                    destinationContent(destination, semantics.background(background).then(bodyInsets), if (split) 28.dp else if (wide) 24.dp else 20.dp)
                 }
             }
             if (reducedMotion) {
-                Box(body) { renderPage(page) }
+                Box(body) { renderPage(shown) }
             } else {
-                AnimatedContent(page, body, transitionSpec = {
-                    if (targetState != backPage(initialState) && initialState != SettingsPage.PluginCatalog && initialState != SettingsPage.PluginReview) {
+                AnimatedContent(shown, body, transitionSpec = {
+                    if (split && targetState.parent == null && initialState.parent == null) {
+                        fadeIn(tween(160)) togetherWith fadeOut(tween(115))
+                    } else if (targetState != backPage(initialState) && initialState != SettingsPage.PluginCatalog && initialState != SettingsPage.PluginReview) {
                         slideInHorizontally(tween(265)) { it * direction } togetherWith
                             slideOutHorizontally(tween(265)) { -it * direction / 4 }
                     } else {
@@ -108,17 +117,48 @@ internal fun SettingsNavigator(
                 }, label = "Settings navigation") { renderPage(it) }
             }
         }
-        effects()
     }
 
     CompositionLocalProvider(LocalSettingsCardColor provides cardColor, LocalTransferBack provides transferBack) {
         if (wide) {
-            BackHandler(enabled = page != root && backEnabled, onBack = close)
             GlassPage(Modifier.fillMaxSize(), background) {
-                Box(Modifier.fillMaxSize().avoidSeparatingHinge().statusBarsPadding().imePadding(), contentAlignment = Alignment.TopCenter) { content() }
+                BoxWithConstraints(Modifier.fillMaxSize().avoidSeparatingHinge().statusBarsPadding().imePadding(),
+                    contentAlignment = Alignment.TopCenter) {
+                    val sidebar = settingsSidebarWidth(maxWidth, LocalDensity.current.fontScale)
+                        .takeIf { root == SettingsPage.Overview }
+                    val split = sidebar != null
+                    val shown = if (split && page == root) SettingsPage.General else page
+                    val atTop = atRoot || (split && page.parent == null && overlay == null && transferBack.value == null)
+                    val up = if (atTop) dismiss else close
+                    BackHandler(enabled = backEnabled, onBack = up)
+                    if (sidebar == null) {
+                        content(shown, false, dismiss)
+                    } else {
+                        Row(Modifier.widthIn(max = sidebar + 841.dp).fillMaxSize()) {
+                            Column(Modifier.width(sidebar).fillMaxHeight()) {
+                                SettingsToolbar(root, root, true, up, null)
+                                val category = generateSequence(shown) { it.parent }.last()
+                                CompositionLocalProvider(LocalSettingsCategory provides category) {
+                                    pageStates.SaveableStateProvider(stateKey(root)) {
+                                        destinationContent(root, Modifier.weight(1f), 16.dp)
+                                    }
+                                }
+                            }
+                            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f))
+                            Box(Modifier.weight(1f)) { content(shown, true, dismiss) }
+                        }
+                    }
+                    val label = if (atTop) stringResource(R.string.network_close_page, root.displayTitle())
+                        else stringResource(R.string.network_back_page, backPage(page).displayTitle())
+                    TabletBackButton(up, Modifier.align(Alignment.TopStart).padding(start = TabletSideInset, top = 8.dp), label)
+                    effects()
+                }
             }
         } else {
-            SettingsSheet(background, page == root, close, title = page.displayTitle(), content = content)
+            SettingsSheet(background, atRoot, close, title = page.displayTitle(), done = dismiss) { done ->
+                content(page, false, done)
+                effects()
+            }
         }
     }
 }
@@ -135,7 +175,7 @@ private fun SettingsToolbar(page: SettingsPage, root: SettingsPage, wide: Boolea
         maxLines = 2,
         fontWeight = if (largeTitle) FontWeight.Bold else FontWeight.SemiBold,
         start = {
-            if (page != SettingsPage.Overview) CompatibleGlassSurface(scene = inlineGlassScene, interactive = true) {
+            if (!wide && page != SettingsPage.Overview) CompatibleGlassSurface(scene = inlineGlassScene, interactive = true) {
                 IconButton(onClick = back) {
                     val label = if (page == root) stringResource(R.string.network_close_page, page.displayTitle())
                         else stringResource(R.string.network_back_page, page.backPage.displayTitle())

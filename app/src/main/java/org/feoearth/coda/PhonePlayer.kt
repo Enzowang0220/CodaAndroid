@@ -19,11 +19,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,7 +35,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -60,7 +57,7 @@ internal fun PhoneDock(
 ) {
     Box(Modifier.fillMaxWidth().windowInsetsPadding(insets).padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
         contentAlignment = Alignment.BottomCenter) {
-        Column(Modifier.widthIn(max = 540.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.widthIn(max = if (shared.tabletDevice) Dp.Infinity else 540.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             PhoneMiniPlayer(model, shared, openPlayer)
             FloatingGlassSurface(Modifier.fillMaxWidth(), sampleSurface = true) { DockTabs(selected, onTab, onDragTab) }
         }
@@ -75,69 +72,38 @@ internal fun PhoneMiniPlayer(
     val track = model.current
     val enabled = track != null
     val height = if (landscape) LandscapeChromeMetrics.barHeight else 52.dp
-    val control = when {
-        compact -> 36.dp
-        landscape -> 38.dp
-        else -> 42.dp
-    }
-    PlayerMiniSurface(shared, height, enabled, openPlayer) {
+    val control = if (landscape || compact) 36.dp else 42.dp
+    PlayerMiniSurface(shared, height, enabled, openPlayer, seekModel = model.takeIf { landscape }) {
         Row(Modifier.fillMaxWidth().heightIn(min = height)
-            .padding(start = if (compact) 4.dp else 8.dp, end = if (landscape) 4.dp else 6.dp),
+            .padding(start = if (compact) 4.dp else 8.dp, end = if (landscape && !compact) 12.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            DockTrackSummary(track, enabled && model.playingPreview, openPlayer, Modifier.weight(1f), shared.motion, capsule = true, compact = compact)
-            DockTransport(model, enabled, buttonSize = control,
-                iconSize = if (landscape && !compact) 23.dp else 20.dp)
-        }
-    }
-}
-
-@Composable
-internal fun TabletPlayerDock(
-    model: CodaModel, insets: WindowInsets, layout: TabletBrowseLayout,
-    openPlayer: () -> Unit, shared: PlayerSharedLayout,
-) {
-    val track = model.current
-    val tint = MaterialTheme.colorScheme.onSurface
-    var showFavorite by rememberSaveable(track?.id) { mutableStateOf(false) }
-    if (track != null && showFavorite) FavoriteSheet(model, track) { showFavorite = false }
-    Box(Modifier.fillMaxWidth().windowInsetsPadding(insets)
-        .padding(start = layout.detailStart + TabletDockInset, end = TabletDockInset, bottom = 10.dp)) {
-        PlayerMiniSurface(shared, 64.dp, track != null, openPlayer) {
-            Row(Modifier.fillMaxWidth().height(64.dp)
-                .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                val summaryWidth = if (layout.showsDockProgress) Modifier.width(180.dp) else Modifier.weight(1f)
-                DockTrackSummary(track, model.playingPreview, openPlayer, summaryWidth, shared.motion)
-                if (layout.showsDockProgress) {
-                    Box(Modifier.weight(1f).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                        PlaybackProgress(model, Modifier.widthIn(max = 460.dp), tint = tint, docked = true)
-                    }
-                }
-                if (track != null) PlayerFavoriteButton(model, track, tint, showFavorite) { showFavorite = true }
-                DockTransport(model, track != null, buttonSize = 44.dp)
-                AudioOutputButton(iconOnly = true, enabled = track != null)
-                if (track != null) PlayerTrackMenu(model, track, tint = tint, hasQualityBadge = false)
-                else IconButton(onClick = {}, enabled = false, modifier = Modifier.size(44.dp)) {
-                    Icon(PlayerIcons.More, "更多播放操作", Modifier.size(21.dp), tint = tint.copy(alpha = .4f))
-                }
+            DockTrackSummary(track, enabled && model.playingPreview, openPlayer, Modifier.weight(1f), shared.motion,
+                capsule = true, compact = compact)
+            Row(horizontalArrangement = Arrangement.spacedBy(if (landscape && !compact) 10.dp else 0.dp)) {
+                DockTransport(model, enabled, buttonSize = control, iconSize = 20.dp)
             }
         }
     }
 }
 
 @Composable
-internal fun PlayerMiniSurface(shared: PlayerSharedLayout, minimumHeight: Dp, enabled: Boolean, openPlayer: () -> Unit, content: @Composable () -> Unit) {
+internal fun PlayerMiniSurface(
+    shared: PlayerSharedLayout, minimumHeight: Dp, enabled: Boolean, openPlayer: () -> Unit,
+    seekModel: CodaModel? = null, content: @Composable () -> Unit,
+) {
     val motion = shared.motion
     val density = LocalDensity.current
-    val window = LocalWindowInfo.current
     var measuredHeight by remember(density, minimumHeight) { mutableStateOf(minimumHeight) }
     val covered = !motion.showDock
     // Leave the actual bar's space in the scaffold even while its visual endpoint is away.
     Box(Modifier.zIndex(1f).fillMaxWidth().heightIn(min = if (covered) measuredHeight else minimumHeight)
-        .openPlayerOnSwipe(enabled && !covered, motion, openPlayer)
+        .openPlayerOnSwipe(enabled && !covered, shared, openPlayer)
         .onGloballyPositioned {
             if (!covered) measuredHeight = with(density) { it.size.height.toDp() }
-            val anchor = PlayerDockAnchor(Rect(it.positionInRoot(), it.size.toSize()), window.containerSize)
-            if (anchor.fits(window.containerSize)) motion.dock = anchor
+            if (shared.hasDock) {
+                val anchor = PlayerDockAnchor(Rect(it.positionInRoot(), it.size.toSize()), shared.window)
+                if (anchor.fits(shared.window)) motion.dock = anchor
+            }
         }) {
         if (!covered) {
             val shell = if (shared.usesSharedBounds) Modifier else Modifier.graphicsLayer {
@@ -157,7 +123,11 @@ internal fun PlayerMiniSurface(shared: PlayerSharedLayout, minimumHeight: Dp, en
                 }.onGloballyPositioned { shared.cover.dockViewport = it }) {
                     CompositionLocalProvider(LocalPlayerEndpoint provides if (enabled) PlayerEndpoint(shared, mini = true) else null,
                         LocalCoverEndpoint provides if (enabled && shared.movesCoverFromDock)
-                        CoverEndpoint(shared.cover, CoverSlot.Mini) else null, content = content)
+                        CoverEndpoint(shared.cover, CoverSlot.Mini) else null) {
+                        if (seekModel == null) content()
+                        else PlaybackProgress(seekModel, tint = LocalContentColor.current, rowHeight = minimumHeight,
+                            docked = true, enabled = enabled) { content() }
+                    }
                 }
             }
         }
@@ -197,7 +167,7 @@ internal fun DockTrackSummary(
 }
 
 @Composable
-internal fun DockTransport(model: CodaModel, enabled: Boolean, buttonSize: Dp = 42.dp, iconSize: Dp = 23.dp) {
+internal fun DockTransport(model: CodaModel, enabled: Boolean, buttonSize: Dp = 42.dp, iconSize: Dp = 23.dp, playSize: Dp = iconSize) {
     val tint = LocalContentColor.current.copy(alpha = if (enabled) 1f else .65f)
     DockControl(PlayerElement.Previous, PlayerIcons.Previous, stringResource(R.string.media_previous), enabled && !model.personalFmPlaying, buttonSize, iconSize, model::previous)
     val interaction = remember { MutableInteractionSource() }
@@ -205,23 +175,23 @@ internal fun DockTransport(model: CodaModel, enabled: Boolean, buttonSize: Dp = 
         if (enabled && model.buffering) {
             val pause = stringResource(R.string.media_pause)
             CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = pause }, color = tint, strokeWidth = 2.dp)
-        } else Box(Modifier.dockPressFeedback(interaction)) { PlaybackGlyph(enabled && model.playbackRequested, iconSize, tint) }
+        } else Box(Modifier.dockPressFeedback(interaction)) { PlaybackGlyph(enabled && model.playbackRequested, playSize, tint) }
     }
     DockControl(PlayerElement.Next, PlayerIcons.Next, stringResource(R.string.media_next), enabled, buttonSize, iconSize, model::next)
 }
 
 @Composable
-private fun Modifier.openPlayerOnSwipe(enabled: Boolean, motion: PlayerSharedMotion, openPlayer: () -> Unit): Modifier {
+private fun Modifier.openPlayerOnSwipe(enabled: Boolean, shared: PlayerSharedLayout, openPlayer: () -> Unit): Modifier {
     val density = LocalDensity.current
     val reduced = LocalReducedMotion.current
-    val window = LocalWindowInfo.current.containerSize
+    val window = shared.window
+    val motion = shared.motion
     val travel = with(density) { 28.dp.toPx() }
     val prediction = with(density) { 72.dp.toPx() }
     // This modifier stays on the fixed dock slot, outside the transforming shell.
     return playerVerticalDrag(enabled, direction = -1, coordinateSpace = window,
         onDrag = { distance ->
-            val anchor = motion.dock?.takeIf { it.fits(window) }
-            if (!reduced) motion.pull(distance, anchor?.bounds?.top ?: window.height * .55f)
+            if (!reduced) motion.pull(distance, shared.anchor?.top ?: window.height * .55f)
         },
         onEnd = { distance, velocity ->
             val open = distance < 0 && (distance < -travel || distance + velocity * .25f < -prediction)
@@ -315,7 +285,7 @@ private fun DockControl(element: PlayerElement, icon: ImageVector, label: String
 }
 
 @Composable
-private fun Modifier.dockPressFeedback(interaction: MutableInteractionSource): Modifier {
+internal fun Modifier.dockPressFeedback(interaction: MutableInteractionSource): Modifier {
     val pressed by interaction.collectIsPressedAsState()
     val reduced = LocalReducedMotion.current
     val scale by animateFloatAsState(if (pressed && !reduced) .95f else 1f,

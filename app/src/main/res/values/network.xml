@@ -121,12 +121,13 @@
     <string name="network_calls_note">预加载、探测、自动选源及上报可能额外消耗流量或服务额度。开关只控制 Coda 发起的调用。持有凭证和网络权限的插件仍可自行发起请求、修改账号数据。</string>
     <string name="network_search">搜索</string>
     <string name="network_playback">播放</string>
+    <string name="network_lyrics_note">允许获取歌词。跨平台匹配时会用歌名、歌手等信息在该插件内搜索，无需开启「搜索」或「音频自动选源」。</string>
     <string name="network_lyrics">歌词</string>
     <string name="network_mutations">收藏和编辑</string>
     <string name="network_reports">上报听歌记录</string>
     <string name="network_upload">上传到云盘</string>
     <string name="network_prefetch">预加载</string>
-    <string name="network_automatic">自动选源</string>
+    <string name="network_automatic">音频自动选源</string>
     <string name="network_probe">探测资源</string>
     <string name="network_download">允许下载</string>
 

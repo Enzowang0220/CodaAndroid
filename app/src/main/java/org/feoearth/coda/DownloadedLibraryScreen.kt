@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -57,7 +56,8 @@ internal fun DownloadsScreen(model: CodaModel, route: DownloadLibraryRoute?, bot
     val scopes by manager.activeScopes.collectAsStateWhile(tabVisible)
     val indexed by manager.offlineLibrary.collectAsStateWhile(tabVisible)
     val library = indexed?.takeIf { it.scopes == scopes }?.library
-    Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
+    val wide = LocalWideBrowse.current
+    Column(Modifier.widthIn(max = if (wide) Dp.Infinity else 760.dp).fillMaxSize()) {
         if (showBack) CatalogBackBar(when (route) {
             null -> "音乐库"
             is DownloadLibraryRoute.Collection -> route.category.title
@@ -66,7 +66,14 @@ internal fun DownloadsScreen(model: CodaModel, route: DownloadLibraryRoute?, bot
         if (library == null) {
             CenterMessage { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.dp) }
         } else when (route) {
-            null -> DownloadLibraryHome(manager, library, bottom, open)
+            null -> if (wide) {
+                DownloadSongList(model, DownloadCategory.Songs, library.songs, null, bottom) {
+                    DownloadCategory.entries.filter { it != DownloadCategory.Songs }.forEach { category ->
+                        CodaMenuItem(category.title, category.icon) { open(DownloadLibraryRoute.Category(category)) }
+                    }
+                    CodaMenuItem("下载任务", PlayerIcons.Downloads) { open(DownloadLibraryRoute.Tasks) }
+                }
+            } else DownloadLibraryHome(manager, library, bottom, open)
             is DownloadLibraryRoute.Category -> if (route.category == DownloadCategory.Songs) {
                 DownloadSongList(model, route.category, library.songs, null, bottom)
             } else DownloadCollections(library.groups(route.category), route.category, bottom) { group ->
@@ -194,14 +201,15 @@ private fun DownloadCollectionCover(group: DownloadLibraryCollection, category: 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun DownloadSongList(model: CodaModel, category: DownloadCategory, records: List<OfflineAudioRecord>,
-    collection: DownloadLibraryCollection?, bottom: Dp,
+    collection: DownloadLibraryCollection?, bottom: Dp, tools: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val manager = model.downloadManager
     val scope = rememberCoroutineScope()
     val toast = rememberCodaToast()
-    val title = collection?.title ?: category.title
+    val wide = LocalWideBrowse.current
+    val title = collection?.title ?: if (tools != null) "已下载" else category.title
     val saved = collection?.savedId
     val savedScope = collection?.records?.firstOrNull()?.scope
     var query by rememberSaveable { mutableStateOf("") }
@@ -215,6 +223,7 @@ private fun DownloadSongList(model: CodaModel, category: DownloadCategory, recor
     var removing by remember { mutableStateOf(false) }
     var quality by remember { mutableStateOf<OfflineAudioRecord?>(null) }
     val visible = remember(records, query, sort) { sort.tracks(records, query) }
+    LocalCoverFlowSongs.current?.PublishDownloads(visible)
     val visibleKeys = remember(visible) { visible.mapTo(mutableSetOf()) { it.downloadKey } }
     val selection = selected.intersect(visibleKeys)
     val bytes = remember(records) { records.sumOf { it.meta.bytes } }
@@ -234,71 +243,81 @@ private fun DownloadSongList(model: CodaModel, category: DownloadCategory, recor
             TextButton(enabled = !removing, onClick = { selecting = false; selected = emptySet() }) { Text("完成") }
         }
     }
-    LazyColumn(Modifier.imePadding(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = bottom + 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item(key = "header") {
-            if (collection == null) {
-                PageTitle(title, root = false)
-                MutedText(summary)
-            } else Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DownloadCollectionCover(collection, category, Modifier.widthIn(max = 216.dp).fillMaxWidth().aspectRatio(1f))
-                Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val origin = if (saved != null) "主动下载" else if (category == DownloadCategory.Platforms) null else "自动归类"
-                Text(listOfNotNull(origin, collection.subtitle, summary).joinToString(" · "),
-                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    val search: @Composable () -> Unit = {
+        SearchField(query, { query = it.takeSearchText(120) }, if (collection == null) "搜索下载歌曲" else "在此集合中搜索",
+            submit = { focus.clearFocus() }, height = if (wide) 44.dp else 40.dp, capsule = true)
+    }
+    val buttons: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            DetailPrimaryButton("播放全部", PlayerIcons.Play, Modifier.weight(1f), enabled = visible.isNotEmpty()) {
+                focus.clearFocus()
+                model.playDownloads(visible, 0)
             }
-        }
-        item(key = "search") {
-            SearchField(query, { query = it.takeSearchText(120) }, if (collection == null) "搜索下载歌曲" else "在此集合中搜索",
-                submit = { focus.clearFocus() }, capsule = true)
-        }
-        if (!selecting) item(key = "actions") {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                DetailPrimaryButton("播放全部", PlayerIcons.Play, Modifier.weight(1f), enabled = visible.isNotEmpty()) {
-                    focus.clearFocus()
-                    model.playDownloads(visible, 0)
-                }
-                Box {
-                    DetailIconButton(PlayerIcons.SourceSliders, "排序：${sort.title}") { sortMenu.open() }
-                    CodaMenu(sortMenu, "排序", width = 182.dp) {
-                        DownloadSort.entries.forEach { option ->
-                            CodaMenuItem(option.title, icon = Icons.Default.Check.takeIf { sort == option }) {
-                                sort = option
-                                sortMenu.dismiss()
-                            }
-                        }
-                    }
-                }
-                Box {
-                    DetailIconButton(PlayerIcons.More, "管理下载", enabled = records.isNotEmpty()) { actions.open() }
-                    CodaMenu(actions, "管理下载", width = 196.dp) {
-                        CodaMenuItem("选择歌曲", icon = Icons.Default.Check, enabled = visible.isNotEmpty()) {
-                            actions.dismiss()
-                            selecting = true
-                        }
-                        if (saved != null) CodaMenuItem("移除集合下载", icon = Icons.Default.Delete, destructive = true) {
-                            actions.dismiss()
-                            removeCollection = true
+            Box {
+                DetailIconButton(PlayerIcons.SourceSliders, "排序：${sort.title}") { sortMenu.open() }
+                CodaMenu(sortMenu, "排序", width = 182.dp) {
+                    DownloadSort.entries.forEach { option ->
+                        CodaMenuItem(option.title, icon = Icons.Default.Check.takeIf { sort == option }) {
+                            sort = option
+                            sortMenu.dismiss()
                         }
                     }
                 }
             }
+            Box {
+                DetailIconButton(PlayerIcons.More, "管理下载", enabled = tools != null || records.isNotEmpty()) { actions.open() }
+                CodaMenu(actions, "管理下载", width = 196.dp) {
+                    tools?.invoke()
+                    CodaMenuItem("选择歌曲", icon = Icons.Default.Check, enabled = visible.isNotEmpty()) {
+                        actions.dismiss()
+                        selecting = true
+                    }
+                    if (saved != null) CodaMenuItem("移除集合下载", icon = Icons.Default.Delete, destructive = true) {
+                        actions.dismiss()
+                        removeCollection = true
+                    }
+                }
+            }
         }
-        if (visible.isEmpty()) item(key = "empty", contentType = "empty") {
-            MutedText(if (query.isBlank()) "还没有下载歌曲" else "没有匹配的歌曲")
-        }
-        itemsIndexed(
-            visible,
-            key = { _, record -> DownloadTaskRecord.taskId(record.scope, record.trackId) },
-            contentType = { _, _ -> "downloaded-track" },
-        ) { index, record ->
-            DownloadedTrackRow(record, model.current?.id == record.trackId, selecting, record.downloadKey in selection,
-                onToggleSelect = { selected = if (record.downloadKey in selection) selected - record.downloadKey else selected + record.downloadKey },
-                onPlay = { model.playDownloads(visible, index) }, onChangeQuality = { quality = record },
-                onPlayNext = { model.queueControls.insert(record.track, PlaybackIntent.Download, next = true, offlineScope = record.scope) },
-                deleteLabel = deleteLabel, onDelete = { remove = setOf(record.downloadKey) })
+    }
+    CollectionPanes(bottom, search = search, header = { size ->
+        val cover = Track("downloads", title, collection?.subtitle.orEmpty(), artwork = records.firstOrNull()?.track?.artwork)
+        TabletDetailHeader(cover, summary, size) { if (!selecting) buttons() }
+    }) { width ->
+        LazyColumn(Modifier.imePadding(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = bottom + 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!wide) {
+                item(key = "header") {
+                    if (collection == null) {
+                        PageTitle(title, root = false)
+                        MutedText(summary)
+                    } else Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DownloadCollectionCover(collection, category, Modifier.widthIn(max = 216.dp).fillMaxWidth().aspectRatio(1f))
+                        Text(title, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val origin = if (saved != null) "主动下载" else if (category == DownloadCategory.Platforms) null else "自动归类"
+                        Text(listOfNotNull(origin, collection.subtitle, summary).joinToString(" · "),
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                    }
+                }
+                item(key = "search") { search() }
+                if (!selecting) item(key = "actions") { buttons() }
+            }
+            if (visible.isEmpty()) item(key = "empty", contentType = "empty") {
+                MutedText(if (query.isBlank()) "还没有下载歌曲" else "没有匹配的歌曲")
+            }
+            collectionRows(visible.size, width, wide, { index ->
+                val record = visible[index]
+                DownloadTaskRecord.taskId(record.scope, record.trackId)
+            }, "downloaded-track") { index ->
+                val record = visible[index]
+                DownloadedTrackRow(record, model.current?.id == record.trackId, selecting, record.downloadKey in selection,
+                    onToggleSelect = { selected = if (record.downloadKey in selection) selected - record.downloadKey else selected + record.downloadKey },
+                    onPlay = { model.playDownloads(visible, index) }, onChangeQuality = { quality = record },
+                    onPlayNext = { model.queueControls.insert(record.track, PlaybackIntent.Download, next = true, offlineScope = record.scope) },
+                    deleteLabel = deleteLabel, onDelete = { remove = setOf(record.downloadKey) })
+            }
         }
     }
     quality?.let { record -> DownloadQualitySheet(record.track, manager, existingRecord = record, onDismiss = { quality = null }) }

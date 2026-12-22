@@ -48,7 +48,7 @@ internal fun AudioOutputButton(iconOnly: Boolean = false, enabled: Boolean = tru
     val icon = devices.first().kind
     val tablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
     val ink = if (iconOnly) LocalContentColor.current else Color.White.copy(alpha = .85f)
-    val modifier = if (iconOnly) Modifier.size(44.dp) else Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+    val modifier = if (iconOnly) Modifier.size(32.dp, 36.dp) else Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp)
     Row(modifier.clip(RoundedCornerShape(12.dp))
         .clickable(enabled = enabled, role = Role.Button, onClickLabel = "选择播放设备") { showPlaybackDevices(context) }
         .semantics { if (iconOnly) contentDescription = "当前播放设备：$name" }
@@ -56,7 +56,7 @@ internal fun AudioOutputButton(iconOnly: Boolean = false, enabled: Boolean = tru
         horizontalArrangement = if (iconOnly) Arrangement.Center else Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         PlaybackDeviceGlyph(icon, tablet, ink.copy(alpha = if (enabled) ink.alpha else .4f),
-            Modifier.size(24.dp).offset(x = if (iconOnly) 4.dp else 0.dp).padding(2.dp))
+            Modifier.size(if (iconOnly) 20.5.dp else 24.dp).padding(2.dp))
         if (!iconOnly) Text(name, color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

@@ -57,6 +57,9 @@ internal object PluginHub {
         app != null && router.supports(provider, capability)
     fun supports(provider: MusicProvider, capability: String, member: String) =
         app != null && router.supports(provider, capability, member)
+    fun canMatchLyrics(provider: MusicProvider) = app != null && router.canMatchLyrics(provider)
+    fun searchForLyrics(provider: MusicProvider, query: LyricMatchQuery, revision: String) =
+        router.searchForLyrics(provider, query, revision)
     fun allowed(provider: MusicProvider, feature: String) =
         app?.owner(provider.sourceId)?.let { feature !in it.grants.deniedFeatures } == true
     fun call(provider: MusicProvider, capability: String, member: String, args: JSONArray = JSONArray(), expectedRevision: String? = null): Any? =

@@ -429,9 +429,9 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
         private set
     private var chartProvider by mutableStateOf<MusicProvider?>(null)
     private var previewJob: Job? = null
-    private var sidebarPlaybackJob: Job? = null
+    private var playlistPlaybackJob: Job? = null
     private var featuredPlaybackJob: Job? = null
-    private var sidebarPlaybackProvider: MusicProvider? = null
+    private var playlistPlaybackProvider: MusicProvider? = null
     private var pendingRadioProvider: MusicProvider? = null
     private var previewEntry: CatalogEntry? = null
     private val homePreviewJobs = mutableMapOf<CatalogEntry, Job>()
@@ -958,7 +958,7 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
         }
         heartbeatJob?.cancel()
         if (provider == listeningQueue.provider) listeningQueue.reset()
-        if (sidebarPlaybackProvider == provider) cancelSidebarPlayback()
+        if (playlistPlaybackProvider == provider) cancelPlaylistPlayback()
         collections.keys.filter { it.provider == provider }.forEach {
             collectionJobs.remove(it)?.cancel()
             collections.remove(it)
@@ -1429,23 +1429,23 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
         }
     }
 
-    internal fun playSidebarPlaylist(entry: CatalogEntry) {
+    internal fun playLibraryPlaylist(entry: CatalogEntry) {
         if (profilePlaylists(entry.provider).none { it.matches(entry) }) return
         val cached = collections[collectionKey(entry)]?.tracks.orEmpty()
         if (cached.isNotEmpty()) {
             play(cached, 0)
             return
         }
-        sidebarPlaybackJob?.cancel()
-        sidebarPlaybackProvider = entry.provider
+        playlistPlaybackJob?.cancel()
+        playlistPlaybackProvider = entry.provider
         val queueRevision = playbackQueue.generation
         val playingSlot = playbackQueue.currentId
-        sidebarPlaybackJob = viewModelScope.launch {
+        playlistPlaybackJob = viewModelScope.launch {
             try {
                 val tracks = readCollection(entry).tracks
                 if (profilePlaylists(entry.provider).none { it.matches(entry) } ||
                     playbackQueue.generation != queueRevision || playbackQueue.currentId != playingSlot) return@launch
-                sidebarPlaybackJob = null
+                playlistPlaybackJob = null
                 if (tracks.isNotEmpty()) play(tracks, 0) else playbackError = "歌单暂无歌曲"
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1453,8 +1453,8 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
                 playbackError = "歌单加载失败"
             } finally {
                 if (isActive) {
-                    sidebarPlaybackJob = null
-                    if (sidebarPlaybackProvider == entry.provider) sidebarPlaybackProvider = null
+                    playlistPlaybackJob = null
+                    if (playlistPlaybackProvider == entry.provider) playlistPlaybackProvider = null
                 }
             }
         }
@@ -1514,13 +1514,13 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
         radioStartJob?.cancel()
         personalFmPlaying = false
         fmSource = null
-        cancelSidebarPlayback()
+        cancelPlaylistPlayback()
     }
 
-    private fun cancelSidebarPlayback() {
-        sidebarPlaybackJob?.cancel()
-        sidebarPlaybackJob = null
-        sidebarPlaybackProvider = null
+    private fun cancelPlaylistPlayback() {
+        playlistPlaybackJob?.cancel()
+        playlistPlaybackJob = null
+        playlistPlaybackProvider = null
         featuredPlaybackJob?.cancel()
         featuredPlaybackJob = null
     }

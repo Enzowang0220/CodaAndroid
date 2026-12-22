@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package org.feoearth.coda
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.SideEffect
 import android.view.accessibility.AccessibilityManager
@@ -41,7 +42,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -70,6 +70,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.media3.common.Player
 import kotlinx.coroutines.delay
 
@@ -102,7 +104,7 @@ internal fun PlayerScreen(
                 val insets = layoutInsets.asPaddingValues()
                 val direction = LocalLayoutDirection.current
                 val safeWidth = (maxWidth - insets.calculateLeftPadding(direction) - insets.calculateRightPadding(direction)).coerceAtLeast(0.dp)
-                val tablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
+                val tablet = shared.tabletDevice
                 val window = LocalWindowInfo.current.containerSize
                 val height = if (tablet || window.height <= 0) maxHeight else with(LocalDensity.current) { window.height.toDp() }
                 val safeHeight = (height - insets.calculateTopPadding() - insets.calculateBottomPadding()).coerceAtLeast(0.dp)
@@ -327,7 +329,7 @@ private fun FloatingPlaybackControls(
                 }
                 Spacer(Modifier.height(metrics.progressGap))
                 PlayerControlLayer(transition, metrics.transportHeight, 165.dp, 50, 50) {
-                    PlayerTransport(model, compact = false, metrics = metrics, enabled = !collapsed)
+                    PlayerTransport(model, metrics.transportHeight, enabled = !collapsed)
                 }
                 Spacer(Modifier.height(metrics.transportGap))
                 PlayerControlLayer(transition, metrics.volumeHeight, 148.dp, 75, 25) {
@@ -385,32 +387,35 @@ private fun TabletLandscapePlayer(
     onQualityMenuChange: (Boolean) -> Unit, modifier: Modifier, openCollection: (CatalogEntry) -> Unit,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val columns = tabletPlayerColumns(maxWidth)
-        val compact = maxHeight < 740.dp
         val text = playerMetadataText(split = true)
-        val metadata = PlayerMetadataPlan(columns.controlsWidth, text.height, text.titleEm, track.actionCount)
+        val plan = remember(maxWidth, maxHeight, text) { TabletPlayerPlan(maxWidth, maxHeight, text.height) }
+        val metadata = PlayerMetadataPlan(plan.coverSize, plan.metadataHeight, text.titleEm * plan.scale, track.actionCount)
         Row(Modifier.fillMaxSize()) {
-            Column(Modifier.width(columns.playbackWidth).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Column(Modifier.width(columns.controlsWidth), horizontalAlignment = Alignment.CenterHorizontally) {
-                        BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth()
-                            .padding(bottom = if (compact) 24.dp else 32.dp), contentAlignment = Alignment.Center) {
-                            val cover = minOf(maxWidth, maxHeight)
-                            if (cover > 0.dp) Box(Modifier.size(cover), contentAlignment = Alignment.Center) {
-                                PlayerArtwork(model, track, cover, pausedScale = .95f, openCollection = openCollection)
-                            }
-                        }
-                        PlayerTrackInfo(model, track, Modifier.fillMaxWidth(), metadata,
-                            favoriteSelected = page == NowPlayingPage.Favorite, toggleFavoritePanel = { selectPage(NowPlayingPage.Favorite) },
-                            split = true, openCollection = openCollection)
-                        Spacer(Modifier.height(8.dp))
-                        PlayerPlaybackControls(model, qualityMenu, onQualityMenuChange, compact, showVolume = true)
+            Column(Modifier.width(plan.playbackWidth).fillMaxHeight().verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.width(plan.coverSize)) {
+                    Spacer(Modifier.height(plan.topPadding))
+                    Box(Modifier.size(plan.coverSize).testTag("splitPlayerArtwork"), contentAlignment = Alignment.Center) {
+                        PlayerArtwork(model, track, plan.coverSize, pausedScale = .95f, openCollection = openCollection)
                     }
+                    Spacer(Modifier.height(plan.artworkGap))
+                    PlayerTrackInfo(model, track, Modifier.fillMaxWidth().height(plan.metadataHeight), metadata,
+                        favoriteSelected = page == NowPlayingPage.Favorite, toggleFavoritePanel = { selectPage(NowPlayingPage.Favorite) },
+                        split = true, openCollection = openCollection, metadataScale = plan.scale)
+                    Spacer(Modifier.height(plan.metadataGap))
+                    PlaybackProgress(model, rowHeight = plan.progressHeight, thickness = plan.sliderHeight) {
+                        NowPlayingQualityControl(model, qualityMenu, onQualityMenuChange,
+                            Modifier.align(Alignment.BottomCenter).widthIn(max = 148.dp), true)
+                    }
+                    Spacer(Modifier.height(plan.progressGap))
+                    PlayerTransport(model, plan.transportHeight, plan.scale)
+                    Spacer(Modifier.height(plan.transportGap))
+                    PlayerVolume(thickness = plan.sliderHeight, sliderHeight = plan.volumeHeight)
+                    Spacer(Modifier.height(plan.footerGap))
+                    PlayerUtilityBar(model, page, selectPage, allowsCover = false, modifier = Modifier.height(plan.footerHeight))
                 }
-                Spacer(Modifier.height(16.dp))
-                PlayerUtilityBar(model, page, selectPage, allowsCover = false, modifier = Modifier.width(columns.controlsWidth))
             }
-            Column(Modifier.weight(1f).fillMaxHeight().padding(end = columns.trailingInset)) {
+            Column(Modifier.weight(1f).fillMaxHeight().padding(end = plan.trailingInset)) {
                 PlayerContent(model, track, page, lyricList,
                     { selectPage(null) }, Modifier.weight(1f))
                 Spacer(Modifier.height(8.dp))
@@ -556,7 +561,7 @@ internal fun Track.albumDestination(): CatalogEntry? {
 private fun PlayerTrackInfo(
     model: CodaModel, track: Track?, modifier: Modifier, plan: PlayerMetadataPlan, favoriteSelected: Boolean,
     toggleFavoritePanel: () -> Unit, split: Boolean = false,
-    openCollection: ((CatalogEntry) -> Unit)? = null,
+    openCollection: ((CatalogEntry) -> Unit)? = null, metadataScale: Float = 1f,
 ) {
     Row(modifier.heightIn(min = plan.height), verticalAlignment = Alignment.CenterVertically) {
         if (track != null && plan.artworkSize > 0.dp) {
@@ -569,7 +574,7 @@ private fun PlayerTrackInfo(
         }
         Column(Modifier.weight(1f).clipToBounds().testTag("immersiveTrackMetadata"),
             verticalArrangement = Arrangement.spacedBy(if (split) 4.dp else 2.dp)) {
-            PlayerTrackText(model, track, split, openCollection)
+            PlayerTrackText(model, track, split, openCollection, metadataScale)
         }
         if (track != null) {
             Spacer(Modifier.width(plan.actionGap))
@@ -582,9 +587,9 @@ private fun PlayerTrackInfo(
 }
 
 @Composable
-private fun PlayerTrackText(model: CodaModel, track: Track?, split: Boolean, openCollection: ((CatalogEntry) -> Unit)?) {
-    Text(track?.title ?: "未在播放", Modifier.playerElement(PlayerElement.Title), fontSize = if (split) 17.sp else 20.sp,
-        lineHeight = if (split) 22.sp else 25.sp, fontWeight = FontWeight.SemiBold,
+private fun PlayerTrackText(model: CodaModel, track: Track?, split: Boolean, openCollection: ((CatalogEntry) -> Unit)?, scale: Float) {
+    Text(track?.title ?: "未在播放", Modifier.playerElement(PlayerElement.Title), fontSize = if (split) 17.sp * scale else 20.sp,
+        lineHeight = if (split) 22.sp * scale else 25.sp, fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     if (track != null) {
         val artistLinks = rememberTrackDestinations(track).artists
@@ -612,7 +617,7 @@ private fun PlayerTrackText(model: CodaModel, track: Track?, split: Boolean, ope
                 }
             }
         }
-        if (subtitle.isNotEmpty()) Text(subtitle, Modifier.playerElement(PlayerElement.Artist), fontSize = if (split) 15.sp else 20.sp, lineHeight = if (split) 20.sp else 25.sp,
+        if (subtitle.isNotEmpty()) Text(subtitle, Modifier.playerElement(PlayerElement.Artist), fontSize = if (split) 15.sp * scale else 20.sp, lineHeight = if (split) 20.sp * scale else 25.sp,
             color = Color.White.copy(alpha = .62f), letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -627,8 +632,10 @@ internal fun Track.artistDestinations(): List<CatalogEntry> {
 }
 
 @Composable
-internal fun PlayerTrackMenu(model: CodaModel, track: Track, tint: Color = Color.White,
+internal fun PlayerTrackMenu(
+    model: CodaModel, track: Track, modifier: Modifier = Modifier, tint: Color = Color.White,
     openDestination: ((CatalogEntry) -> Unit)? = null, hasQualityBadge: Boolean = true,
+    playbackActions: (@Composable (() -> Unit) -> Unit)? = null,
 ) {
     var menu by remember(track.id) { mutableStateOf(false) }
     var similar by remember(track.id) { mutableStateOf(false) }
@@ -645,7 +652,7 @@ internal fun PlayerTrackMenu(model: CodaModel, track: Track, tint: Color = Color
     }
     var section by remember(track.id) { mutableStateOf(PlayerMenu.Actions) }
     Box {
-        PlayerButton(PlayerIcons.More, PlayerMenu.Actions.title, selected = menu, tint = tint) {
+        PlayerButton(PlayerIcons.More, PlayerMenu.Actions.title, modifier, selected = menu, tint = tint, glyph = if (hasQualityBadge) 21.dp else 16.5.dp) {
             section = PlayerMenu.Actions
             menu = true
         }
@@ -669,6 +676,7 @@ internal fun PlayerTrackMenu(model: CodaModel, track: Track, tint: Color = Color
             }
             when (section) {
                 PlayerMenu.Actions -> {
+                    playbackActions?.invoke { menu = false }
                     // The tablet dock has no quality badge of its own.
                     if (!hasQualityBadge && track.localUri == null && track.playbackProvider != null) {
                         CodaMenuItem("音源优选", icon = PlayerIcons.SourceSliders) {
@@ -679,6 +687,12 @@ internal fun PlayerTrackMenu(model: CodaModel, track: Track, tint: Color = Color
                     }
                     CodaMenuItem(if (lyricState.status == LyricStatus.Loading) "歌词来源（加载中…）" else PlayerMenu.LyricSource.title,
                         icon = PlayerIcons.Lyrics) { section = PlayerMenu.LyricSource }
+                    LocalDesktopLyrics.current?.let { desktop ->
+                        CodaMenuItem(stringResource(R.string.desktop_lyrics), icon = SettingsIcons.Lyrics, selected = desktop.enabled) {
+                            menu = false
+                            desktop.change(!desktop.enabled)
+                        }
+                    }
                     val recording = lyricState.recordingId
                     key(recording) {
                         val active = menu && recording != null && model.current?.id == track.id
@@ -770,21 +784,6 @@ internal fun PlayerTrackMenu(model: CodaModel, track: Track, tint: Color = Color
 }
 
 @Composable
-private fun PlayerPlaybackControls(
-    model: CodaModel, qualityMenu: Boolean, onQualityMenuChange: (Boolean) -> Unit, compact: Boolean, showVolume: Boolean,
-) {
-    Column(Modifier.fillMaxWidth()) {
-        PlayerScrubber(model, qualityMenu, onQualityMenuChange)
-        Spacer(Modifier.height(if (compact) 4.dp else 14.dp))
-        PlayerTransport(model, compact)
-        if (showVolume) {
-            Spacer(Modifier.height(if (compact) 0.dp else 16.dp))
-            PlayerVolume()
-        }
-    }
-}
-
-@Composable
 private fun PlayerUtilityBar(
     model: CodaModel, page: NowPlayingPage, select: (NowPlayingPage) -> Unit, allowsCover: Boolean,
     modifier: Modifier = Modifier, enabled: Boolean = true,
@@ -833,24 +832,12 @@ private fun PlayerScrubber(
 @Composable
 internal fun PlaybackProgress(
     model: CodaModel, modifier: Modifier = Modifier, tint: Color = Color.White,
-    rowHeight: Dp = 44.dp, docked: Boolean = false, enabled: Boolean = true,
+    rowHeight: Dp = 44.dp, docked: Boolean = false, enabled: Boolean = true, thickness: Dp = 5.dp,
     center: @Composable BoxScope.() -> Unit = {},
 ) {
     val track = model.current
     val trackId = track?.id
     val fallbackDuration = track?.duration ?: 0L
-    Box(modifier.fillMaxWidth().height(rowHeight)
-        .then(if (docked && track == null) Modifier.graphicsLayer { alpha = .4f } else Modifier)) {
-        // Give the rail priority over the badge's expanded accessibility target.
-        if (!docked) center()
-        PlaybackProgressTrackAndLabels(model, trackId, fallbackDuration, tint, docked, enabled)
-    }
-}
-
-@Composable
-private fun BoxScope.PlaybackProgressTrackAndLabels(
-    model: CodaModel, trackId: String?, fallbackDuration: Long, tint: Color, docked: Boolean, enabled: Boolean,
-) {
     val queue by model.queueControls.state.collectAsState()
     val slotId = queue.currentId
     val epoch = model.clock.epoch
@@ -864,27 +851,41 @@ private fun BoxScope.PlaybackProgressTrackAndLabels(
             if (clampedDuration > 0L) model.clock.position.coerceIn(0L, clampedDuration).toFloat() / clampedDuration else 0f
         }
     }
-    val slider: @Composable (Modifier) -> Unit = { rail ->
-        key(state) {
-            PlayerSlider(state, progress, "播放进度", 5.dp, enabled = enabled && trackId != null && duration > 0L,
-                tint = tint, height = 24.dp, modifier = rail, begin = { dragDuration = currentDuration }) { value ->
-                if (model.current?.id == trackId && model.queueControls.state.value.currentId == slotId) {
-                    model.seek(sliderTime(value, dragDuration), epoch)
-                }
-            }
+    val canSeek = enabled && trackId != null && duration > 0L
+    val begin = { dragDuration = currentDuration }
+    val commit: (Float) -> Unit = { value ->
+        if (model.current?.id == trackId && model.queueControls.state.value.currentId == slotId && model.clock.epoch == epoch) {
+            model.seek(sliderTime(value, dragDuration), epoch)
         }
     }
-    val labels: @Composable (Modifier) -> Unit = { labelModifier ->
-        PlaybackProgressLabels(model, state, duration, tint.copy(alpha = .55f), labelModifier)
-    }
+    val bounds = modifier.fillMaxWidth().height(rowHeight)
     if (docked) {
-        // Align the rail and the clock with the centers of the dock title and artist lines.
-        slider(Modifier.align(Alignment.Center).offset(y = (-9.5).dp))
-        labels(Modifier.align(Alignment.Center).offset(y = 10.5.dp))
+        val lift = androidx.compose.animation.core.animateFloatAsState(if (state.touching) 1f else 0f,
+            if (LocalReducedMotion.current) snap() else tween(145), label = "Dock scrub preview")
+        Box(bounds.dockSeek(state, canSeek, begin, commit)) {
+            Box(Modifier.align(Alignment.Center).fillMaxWidth().graphicsLayer { alpha = 1f - lift.value }, content = center)
+            if (canSeek) {
+                val showLabels by remember(state, lift) { derivedStateOf { state.touching || lift.value > 0f } }
+                if (showLabels) {
+                    PlaybackProgressLabels(model, state, duration, tint, Modifier.padding(horizontal = DockRailInset)
+                        .padding(top = 6.dp).graphicsLayer { alpha = lift.value })
+                }
+                PlayerSlider(state, progress, "播放进度", if (state.touching) 5.dp else 3.dp,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = DockRailInset)
+                        .graphicsLayer { translationY = 8.dp.toPx() - 16.dp.toPx() * lift.value },
+                    tint = tint, height = 24.dp, parentGesture = true, begin = begin, commit = commit)
+            }
+        }
     } else {
-        Column(Modifier.align(Alignment.Center).wrapContentHeight(unbounded = true).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            slider(Modifier)
-            labels(Modifier)
+        Box(bounds) {
+            // Give the rail priority over the badge's expanded accessibility target.
+            center()
+            Column(Modifier.align(Alignment.Center).wrapContentHeight(unbounded = true).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                PlayerSlider(state, progress, "播放进度", thickness, enabled = canSeek,
+                    tint = tint, height = 24.dp, begin = begin, commit = commit)
+                PlaybackProgressLabels(model, state, duration, tint.copy(alpha = .55f))
+            }
         }
     }
 }
@@ -914,29 +915,28 @@ private fun PlaybackProgressLabels(
 
 @Composable
 private fun PlayerTransport(
-    model: CodaModel, compact: Boolean, metrics: PlayerControlMetrics? = null, enabled: Boolean = true,
+    model: CodaModel, height: Dp, maxGlyphScale: Float = 1f, enabled: Boolean = true,
 ) = BoxWithConstraints(Modifier.fillMaxWidth()) {
-    val height = metrics?.transportHeight ?: if (compact) 54.dp else 76.dp
-    val glyphScale = if (metrics == null) 1f else minOf(1f, maxWidth / 280.dp)
+    val glyphScale = minOf(maxGlyphScale, maxWidth / 280.dp)
     Row(Modifier.fillMaxWidth().heightIn(min = height),
         horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        val cell = if (metrics == null) Modifier else Modifier.weight(1f).height(height)
+        val cell = Modifier.weight(1f).height(height)
         val fm = model.personalFmPlaying
         val trash = fm && model.current?.supportsDislike() == true
         PlayerButton(if (trash) SettingsIcons.Remove else PlayerIcons.Shuffle,
             if (trash) "不喜欢" else "随机播放",
             selected = model.shuffle && !fm, enabled = enabled && (!fm || trash),
-            modifier = cell, glyph = if (metrics == null) 21.dp else 17.dp * glyphScale,
+            modifier = cell, glyph = 17.dp * glyphScale,
             onClick = if (trash) model::trashRadioSong else model::toggleShuffle)
-        val skipGlyph = if (metrics == null) 32.dp else 28.dp * glyphScale
+        val skipGlyph = 28.dp * glyphScale
         IconButton(onClick = model::previous, enabled = enabled && !fm, modifier = cell.playerElement(PlayerElement.Previous)) {
             Icon(PlayerIcons.Previous, "上一首", Modifier.size(skipGlyph))
         }
         IconButton(onClick = model::togglePlay, enabled = enabled,
-            modifier = (if (metrics == null) Modifier.size(if (compact) 54.dp else 64.dp) else cell).playerElement(PlayerElement.Playback)) {
+            modifier = cell.playerElement(PlayerElement.Playback)) {
             if (model.buffering) CircularProgressIndicator(Modifier.size(28.dp).semantics { contentDescription = "暂停" }, color = Color.White, strokeWidth = 2.5.dp)
             else PlaybackGlyph(model.playbackRequested,
-                if (metrics != null) 40.dp * glyphScale else if (compact) 38.dp else 46.dp, LocalContentColor.current)
+                40.dp * glyphScale, LocalContentColor.current)
         }
         IconButton(onClick = model::next, enabled = enabled, modifier = cell.playerElement(PlayerElement.Next)) { Icon(PlayerIcons.Next, "下一首", Modifier.size(skipGlyph)) }
         Box(cell, contentAlignment = Alignment.Center) {
@@ -945,10 +945,10 @@ private fun PlayerTransport(
                 Player.REPEAT_MODE_ALL -> "列表循环"
                 else -> "顺序播放"
             }, selected = model.repeatMode != Player.REPEAT_MODE_OFF && !fm, enabled = enabled && !fm,
-                glyph = if (metrics == null) 21.dp else 17.dp * glyphScale, onClick = model::cycleRepeat)
+                glyph = 17.dp * glyphScale, onClick = model::cycleRepeat)
             if (model.repeatMode == Player.REPEAT_MODE_ONE) Text("1", fontSize = 9.sp)
         }
     }
 }
 
-private fun Track.supportsDislike() = playbackProvider?.let { PluginHub.supports(it, "recommendations@1", "dislikeSong") } == true
+internal fun Track.supportsDislike() = playbackProvider?.let { PluginHub.supports(it, "recommendations@1", "dislikeSong") } == true

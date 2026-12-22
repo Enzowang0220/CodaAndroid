@@ -58,12 +58,21 @@ internal data class LyricHit(val source: LyricSource, val recording: Track, val 
 
 internal interface LyricGateway {
     suspend fun search(source: LyricSource, keyword: String): List<LyricHit>
+    suspend fun match(source: LyricSource, query: LyricMatchQuery): List<LyricHit> = search(source, query.keyword)
     suspend fun fetch(hit: LyricHit): TrackLyrics
     suspend fun artistAliases(provider: MusicProvider, id: Long, remoteId: String?): List<String>
 }
 
 internal class ProviderLyricGateway(val amll: AmllLyrics? = null) : LyricGateway {
     private companion object { val calls = Semaphore(3) }
+
+    override suspend fun match(source: LyricSource, query: LyricMatchQuery): List<LyricHit> {
+        val provider = source.provider ?: return search(source, query.keyword)
+        return call {
+            if (!PluginHub.canMatchLyrics(provider)) return@call emptyList()
+            ScriptPlatformAdapter(provider).lyricCandidates(query).map { LyricHit(source, it) }
+        }
+    }
 
     override suspend fun search(source: LyricSource, keyword: String): List<LyricHit> {
         if (source == LyricSource.Amll) return amll?.search(keyword).orEmpty()

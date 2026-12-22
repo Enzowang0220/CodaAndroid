@@ -395,7 +395,7 @@ internal fun DownloadQualitySheet(
     var submitting by remember(track.id) { mutableStateOf(false) }
     val submissionScope = rememberCoroutineScope()
 
-    SettingsSheet(settingsBackground(false), atRoot = true, dismiss = onDismiss, title = title) {
+    SettingsSheet(settingsBackground(false), atRoot = true, dismiss = onDismiss, title = title) { close ->
         val report = rememberCodaToast()
         val colors = MaterialTheme.colorScheme
         fun submit(target: AudioQuality, highest: Boolean, selection: DownloadSourceSelection, follow: Boolean = false) {
@@ -412,7 +412,7 @@ internal fun DownloadQualitySheet(
                     if (added) {
                         requestNotificationPermission?.invoke()
                         report("已加入下载队列")
-                        onDismiss()
+                        close()
                     } else report("未添加新任务，请检查已有下载和音源授权")
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -433,7 +433,7 @@ internal fun DownloadQualitySheet(
                             scope.launch { try { coordinator.queryRemaining(publish = publish) } finally { batch = false } }
                         }) { Text("查询其余") }
                     }
-                }, end = { TextButton(onClick = onDismiss) { Text("取消") } })
+                }, end = { TextButton(onClick = close) { Text("取消") } })
             LazyColumn(
                 Modifier.weight(1f).padding(horizontal = 16.dp),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
@@ -588,7 +588,7 @@ internal fun BatchDownloadSheet(
     }
     val savingExisting = collectionId != null && eligibleTracks.isNotEmpty() && pendingTracks.isEmpty()
 
-    SettingsSheet(settingsBackground(false), atRoot = true, dismiss = onDismiss, title = "批量下载") {
+    SettingsSheet(settingsBackground(false), atRoot = true, dismiss = onDismiss, title = "批量下载") { close ->
         val report = rememberCodaToast()
         val colors = MaterialTheme.colorScheme
         Column(Modifier.fillMaxSize()) {
@@ -598,7 +598,7 @@ internal fun BatchDownloadSheet(
                 minHeight = 56.dp,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
-                start = { TextButton(onClick = onDismiss) { Text("取消") } },
+                start = { TextButton(onClick = close) { Text("取消") } },
                 end = {
                     TextButton(
                         enabled = !submitting && (pendingTracks.isNotEmpty() || savingExisting),
@@ -624,7 +624,7 @@ internal fun BatchDownloadSheet(
                                         collectionId != null && manager.collections.value.any { it.id == collectionId && it.scope in accounts } -> "已保存离线集合"
                                         else -> "没有可下载的新歌曲"
                                     })
-                                    onDismiss()
+                                    close()
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (error: Exception) {

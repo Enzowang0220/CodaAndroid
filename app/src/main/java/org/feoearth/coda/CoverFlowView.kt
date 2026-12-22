@@ -122,9 +122,14 @@ internal fun CoverFlowView(
         if (items.isEmpty()) 0
         else items.indexOfFirst { it.id == initialId }.takeIf { it >= 0 } ?: 0
     }
-    val position = remember { Animatable(initialIndex.toFloat()) }
+    // Pointer events can outpace display frames. Write the finger position directly
+    // and hand it to a single spring only when the gesture ends.
+    val springPosition = remember { Animatable(initialIndex.toFloat()) }
+    val finger = remember { mutableStateOf<Float?>(null) }
+    val position = remember { derivedStateOf { finger.value ?: springPosition.value } }
     val motionJob = remember { CoverFlowAnimatorJob() }
     val controlsAlpha = remember { Animatable(if (showsControls) 1f else 0f) }
+    val controlsVisible by remember { derivedStateOf { controlsAlpha.value > .005f } }
     val ticker = remember { CoverFlowTicker(initialIndex) }
     var lastHapticMs by remember { mutableLongStateOf(0L) }
     var placed by remember { mutableStateOf(false) }
@@ -185,7 +190,8 @@ internal fun CoverFlowView(
         placedFocusKey = focusKey
         placedInitialId = initialId
         pendingPlacement = false
-        position.snapTo(targetIdx.toFloat())
+        springPosition.snapTo(targetIdx.toFloat())
+        finger.value = null
         ticker.index = targetIdx
         publishFocus(targetIdx.toFloat())
     }
@@ -233,17 +239,18 @@ internal fun CoverFlowView(
         val clamped = targetIndex.coerceIn(0f, currentItems.lastIndex.toFloat())
         publishFocus(clamped)
         motionJob.replace(scope) {
-            fromPosition?.let { position.snapTo(it) }
+            fromPosition?.let { springPosition.snapTo(it) }
+            finger.value = null
             if (reduced) {
-                position.snapTo(clamped)
+                springPosition.snapTo(clamped)
             } else {
                 val distance = clamped - position.value
                 if (abs(distance) < 0.0005f) {
-                    position.snapTo(clamped)
+                    springPosition.snapTo(clamped)
                 } else {
                     val stiffness = CoverFlowPhysics.springStiffness(distance)
                     val initialVel = CoverFlowPhysics.clampedInitialVelocity(velocitySlotsPerSec, distance)
-                    position.animateTo(
+                    springPosition.animateTo(
                         targetValue = clamped,
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioNoBouncy,
@@ -272,38 +279,13 @@ internal fun CoverFlowView(
             .background(floorColor)
             .clipToBounds(),
     ) {
-        val fullWidthPx = with(density) { maxWidth.toPx() }
-        val fullHeightPx = with(density) { maxHeight.toPx() }
-        val bottomInsetPx = with(density) { bottomInset.toPx() }
-        val horizontalInsets = currentCoverFlowHorizontalInsets()
-        val geometry = remember(
-            fullWidthPx,
-            fullHeightPx,
-            bottomInsetPx,
-            horizontalInsets.leftPx,
-            horizontalInsets.rightPx,
-            density.density,
-        ) {
-            CoverFlowGeometry.forViewport(
-                widthPx = fullWidthPx,
-                heightPx = fullHeightPx,
-                bottomInsetPx = bottomInsetPx,
-                density = density.density,
-                leftInsetPx = horizontalInsets.leftPx,
-                rightInsetPx = horizontalInsets.rightPx,
-            )
-        }
+        val geometry = rememberCoverFlowGeometry(maxWidth, maxHeight, bottomInset)
         val sideDp = with(density) { geometry.side.toDp() }
         val contentWidthDp = with(density) { geometry.contentWidthPx.toDp() }
         val centerOffsetDp = with(density) { geometry.centerOffsetX.toDp() }
         val reflectionHeightDp = with(density) { (geometry.side * CoverFlowGeometry.REFLECTION_RATIO).toDp() }
         val pivotY = geometry.pivotY
 
-        val centerRounded by remember(items.size) {
-            derivedStateOf {
-                if (items.isEmpty()) 0 else position.value.roundToInt().coerceIn(0, items.lastIndex)
-            }
-        }
         val visibleRange by remember(geometry, items.size) {
             derivedStateOf { geometry.visibleRange(position.value, items.size) }
         }
@@ -325,37 +307,46 @@ internal fun CoverFlowView(
                     var dragOrigin = 0f
                     var dragPosition = 0f
                     var totalDragPx = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            isDragging = true
-                            motionJob.cancel()
-                            velocityTracker.resetTracking()
-                            dragOrigin = position.value
-                            dragPosition = dragOrigin
-                            totalDragPx = 0f
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            totalDragPx += dragAmount
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            val rawNext = dragOrigin - totalDragPx / geometry.dragStep
-                            val bounded = CoverFlowPhysics.rubberBand(rawNext, latestItems.size)
-                            dragPosition = bounded
-                            motionJob.replace(scope) { position.snapTo(bounded) }
-                        },
-                        onDragEnd = {
+                    try {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                isDragging = true
+                                motionJob.cancel()
+                                velocityTracker.resetTracking()
+                                dragOrigin = position.value
+                                dragPosition = dragOrigin
+                                totalDragPx = 0f
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                totalDragPx += dragAmount
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                val rawNext = dragOrigin - totalDragPx / geometry.dragStep
+                                val bounded = CoverFlowPhysics.rubberBand(rawNext, latestItems.size)
+                                dragPosition = bounded
+                                finger.value = bounded
+                            },
+                            onDragEnd = {
+                                isDragging = false
+                                val vxPxPerSec = velocityTracker.calculateVelocity().x
+                                val velocitySlots = -vxPxPerSec / geometry.dragStep
+                                val target = CoverFlowPhysics.settleTarget(dragPosition, velocitySlots, latestItems.size)
+                                moveTo(target, velocitySlots, fromPosition = dragPosition)
+                            },
+                            onDragCancel = {
+                                isDragging = false
+                                val target = CoverFlowPhysics.settleTarget(dragPosition, 0f, latestItems.size)
+                                moveTo(target, 0f, fromPosition = dragPosition)
+                            },
+                        )
+                    } finally {
+                        // A hinge or data change can dispose this pointer handler mid-drag.
+                        if (isDragging) {
                             isDragging = false
-                            val vxPxPerSec = velocityTracker.calculateVelocity().x
-                            val velocitySlots = -vxPxPerSec / geometry.dragStep
-                            val target = CoverFlowPhysics.settleTarget(dragPosition, velocitySlots, latestItems.size)
-                            moveTo(target, velocitySlots, fromPosition = dragPosition)
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                            val target = CoverFlowPhysics.settleTarget(dragPosition, 0f, latestItems.size)
-                            moveTo(target, 0f, fromPosition = dragPosition)
-                        },
-                    )
+                            finger.value = null
+                            pendingPlacement = true
+                        }
+                    }
                 },
         ) {
             // Render visible covers in z-order (farthest first, centered cover on top).
@@ -370,7 +361,7 @@ internal fun CoverFlowView(
 
                     Box(
                         modifier = Modifier
-                            .zIndex(coverFlowZIndex(index, centerRounded))
+                            .zIndex(coverFlowZIndex(index, focusedIndex))
                             .absoluteOffset {
                                 val d = distanceProvider()
                                 IntOffset(
@@ -419,7 +410,7 @@ internal fun CoverFlowView(
                             )
                         }
 
-                        if (isNearCenter && controlsAlpha.value > 0.005f) {
+                        if (isNearCenter && controlsVisible) {
                             CoverFlowPlayButton(
                                 target = item.target,
                                 sideDp = sideDp,
@@ -564,10 +555,14 @@ internal fun CoverFlowCardFace(
                 )
             }
             if (item.providers.isNotEmpty()) {
-                CoverPlatformMarks(
-                    providers = item.providers,
-                    modifier = Modifier.align(Alignment.TopStart),
-                )
+                // Same proportional badge on the live card and both faces of a flip.
+                Row(Modifier.align(Alignment.TopStart).padding(sideDp * .03565f)
+                    .background(Color.Black.copy(alpha = .14f), CircleShape).padding(sideDp * .01265f),
+                    horizontalArrangement = Arrangement.spacedBy(sideDp * .035f)) {
+                    remember(item.providers) { item.providers.distinct().take(6) }.forEach { provider ->
+                        Icon(PlatformMarks[provider], provider.label, Modifier.size(sideDp * .116f), tint = Color.White)
+                    }
+                }
             }
         }
 

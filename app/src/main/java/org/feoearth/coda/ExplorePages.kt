@@ -28,7 +28,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -70,7 +69,7 @@ internal fun ExploreRoot(
     val charts = model.aggregateExplore.interleavedCharts
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = maxWidth
-        LazyColumn(Modifier.imePadding(), state = scroll, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
+        LazyColumn(Modifier.imePadding(), state = scroll, contentPadding = PaddingValues(top = if (wide) TabletTopClearance else 0.dp, bottom = bottom + 16.dp)) {
             item(key = "search") {
                 Column(Modifier.padding(horizontal = inset)) {
                     if (!wide) PageTitle(if (keyword.isEmpty()) PhoneTab.Explore.title else stringResource(R.string.nav_search_for, keyword))

@@ -531,9 +531,8 @@ class CoverFlowTest {
 
     @Test
     fun underlyingPageTransition_isSuppressedWheneverCoverFlowOwnsTransition() {
-        assertFalse(shouldSuppressUnderlyingPageTransition(sidebar = false, reducedMotion = false, coverFlowOwnsTransition = false))
-        assertTrue(shouldSuppressUnderlyingPageTransition(sidebar = false, reducedMotion = false, coverFlowOwnsTransition = true))
-        assertTrue(shouldSuppressUnderlyingPageTransition(sidebar = true, reducedMotion = false, coverFlowOwnsTransition = false))
-        assertTrue(shouldSuppressUnderlyingPageTransition(sidebar = false, reducedMotion = true, coverFlowOwnsTransition = false))
+        assertFalse(shouldSuppressUnderlyingPageTransition(reducedMotion = false, coverFlowOwnsTransition = false))
+        assertTrue(shouldSuppressUnderlyingPageTransition(reducedMotion = false, coverFlowOwnsTransition = true))
+        assertTrue(shouldSuppressUnderlyingPageTransition(reducedMotion = true, coverFlowOwnsTransition = false))
     }
 }

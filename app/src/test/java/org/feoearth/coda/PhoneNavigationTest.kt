@@ -7,8 +7,6 @@ import java.io.ByteArrayOutputStream
 import java.io.ObjectInputStream
 import java.io.ObjectOutputStream
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PhoneNavigationTest {
@@ -34,27 +32,24 @@ class PhoneNavigationTest {
     private val playlist = CatalogEntry(123, "歌单", "", null, CatalogKind.Playlists)
 
     @Test
-    fun sidebarSelectionStartsAtItsOwnRootAndPersistsOnRelatedPages() {
-        val key = sidebarPlaylistKey(playlist)
-        val selected = PhoneNavigation().openSidebar(PhoneDestination(PhoneTab.Library, collection = playlist), key)
+    fun libraryDetailCanReturnToItsTabRootAndPrunesDeletedCollections() {
+        val root = PhoneDestination(PhoneTab.Library)
+        val selected = PhoneNavigation(PhoneTab.Library).replace(root.copy(collection = playlist))
         val artist = CatalogEntry(135, "歌手", "", null, CatalogKind.Artists)
         val related = selected.current.openRelated(artist)
-
-        assertTrue(selected.current.isSidebarRoot)
-        assertFalse(related.isSidebarRoot)
-        assertEquals(key, related.sidebarRoot?.key)
         assertEquals(selected.current, related.parent())
-        assertEquals(PhoneDestination(PhoneTab.Library), selected.current.parent())
-        assertEquals(PhoneDestination(PhoneTab.Home), selected.replace(related).remove(playlist).current)
+        assertEquals(root, selected.current.parent())
+        assertEquals(root, selected.replace(related).remove(playlist).current)
     }
 
     @Test
-    fun selectingASidebarTabDoesNotRestoreItsOldDetailPage() {
-        val saved = PhoneNavigation().replace(PhoneDestination(PhoneTab.Explore, collection = playlist)).select(PhoneTab.Library)
-        val root = PhoneDestination(PhoneTab.Explore)
-
-        assertEquals(root, saved.openSidebar(root, sidebarTabKey(PhoneTab.Explore)).current)
-        assertEquals(playlist, saved.select(PhoneTab.Explore).current.collection)
+    fun wideShortcutsRestoreSearchAndResetTheLibraryAndReselectedTabs() {
+        val saved = PhoneNavigation().replace(PhoneDestination(PhoneTab.Explore, collection = playlist))
+            .replace(PhoneDestination(PhoneTab.Library, PhonePage.Downloads)).select(PhoneTab.Library)
+        assertEquals(playlist, destinationForLandscapeShortcut(LandscapeShortcut.Explore, saved).collection)
+        assertEquals(PhoneDestination(PhoneTab.Explore),
+            destinationForLandscapeShortcut(LandscapeShortcut.Explore, saved.select(PhoneTab.Explore)))
+        assertEquals(PhoneDestination(PhoneTab.Library), destinationForLandscapeShortcut(LandscapeShortcut.Library, saved))
     }
 
     @Test

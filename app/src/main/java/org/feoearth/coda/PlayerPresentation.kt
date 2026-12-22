@@ -38,10 +38,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -114,6 +112,7 @@ internal fun Modifier.playerVerticalDrag(
 internal class PlayerSharedLayout(
     val motion: PlayerSharedMotion, val tablet: Boolean, val hasDock: Boolean,
     val style: PlayerMotionStyle, val window: androidx.compose.ui.unit.IntSize,
+    val tabletDevice: Boolean = tablet,
 ) {
     val cover = PlayerCoverAnchors()
     val elements = PlayerElementPositions()
@@ -201,11 +200,11 @@ internal fun PlayerPresentation(
     val renderer = rememberPlayerRenderer(model.current?.artwork != null) { motion.showPlayer }
     if (!motion.showPlayer) return
     val density = LocalDensity.current
-    val window = LocalWindowInfo.current.containerSize
+    val window = shared.window
     val anchor = motion.dock?.takeIf { shared.hasDock && it.fits(window) }
     val direction = LocalLayoutDirection.current
     val safe = WindowInsets.codaSystemArea
-    val tablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
+    val tablet = shared.tabletDevice
     val layout = with(density) {
         NowPlayingLayout.forWindow(
             (window.width - safe.getLeft(density, direction) - safe.getRight(density, direction)).coerceAtLeast(0).toDp(),

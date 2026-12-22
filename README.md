@@ -11,7 +11,8 @@
 
 <p align="center">
   <strong><a href="https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.7/Coda-Android-v0.1.7-14.apk">下载 0.1.7 正式版 APK（构建 14）</a></strong>
-  · <a href="https://github.com/FeoEarth/CodaAndroid/releases/latest">最新版本</a>
+  · <a href="https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.8-beta.1/Coda-Android-v0.1.8-beta.1-17.apk">试用 0.1.8 Beta 1（构建 17）</a>
+  · <a href="https://github.com/FeoEarth/CodaAndroid/releases">全部版本</a>
   · <a href="PRIVACY.md">隐私说明</a>
   · <a href="NOTICE.md">版权与许可</a>
   · <a href="https://github.com/FeoEarth/CodaAndroid/issues/new/choose">反馈问题</a>
@@ -21,31 +22,36 @@
 
 支持 **Android 8.0 及以上**，推荐 Android 13 及以上。手机和平板使用同一个 APK，包含 arm64-v8a、armeabi-v7a、x86 和 x86_64 四种架构。
 
-- **首次安装**　下载上方 APK，在设备上打开文件并按系统提示安装。播放本地音乐无需账号或插件。
-- **从 0.1.7 构建 12 或 Beta 4 升级**　下载新版 APK 后可直接覆盖安装，建议先备份重要数据。若系统提示签名冲突，请先核对安装来源，卸载会清除应用数据。
-- **获取更新**　正式版可在「设置 → 关于」手动检查更新或关闭启动检查。应用按构建号判断升级，同一版本名也可收到更新。点「查看」打开对应的 [Releases](https://github.com/FeoEarth/CodaAndroid/releases) 页面，自行确认下载和安装。
+- **首次安装**　建议选择正式版。下载 APK 后打开文件，按系统提示安装。播放本地音乐无需账号或插件。
+- **试用 Beta**　Beta 版与正式版使用相同的包名和签名，会覆盖已安装的正式版。建议先备份数据。Android 通常无法直接降级回构建 14，卸载会清除应用数据。
+- **获取更新**　在「设置 → 关于」中检查更新或关闭启动检查。应用只提示构建号更高的正式版。如需后续 Beta，请手动查看[预发行版本](https://github.com/FeoEarth/CodaAndroid/releases)。
 
 <details>
-<summary>核对 0.1.7 安装包和文件完整性</summary>
+<summary>核对安装包、源码和校验和</summary>
 
-包名为 `app.coda.android`，内部版本号（versionCode）为 `14`。将[对应源码](https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.7/Coda-Android-v0.1.7-14-source.zip)和 [SHA256SUMS](https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.7/SHA256SUMS) 下载到 APK 所在目录，再运行对应命令。只下载 APK 时，可直接将文件的 SHA-256 与发布说明比对。
+包名为 `app.coda.android`。请选择与 APK 同一行的源码包与校验文件。
 
-| 系统 | 校验命令 |
-| --- | --- |
-| Linux | `sha256sum -c SHA256SUMS` |
-| macOS | `shasum -a 256 -c SHA256SUMS` |
-| Windows PowerShell | `Get-FileHash .\Coda-Android-v0.1.7-14.apk -Algorithm SHA256` |
+| 版本 | 构建号 | 对应源码 | 校验文件 |
+| --- | --- | --- | --- |
+| [0.1.7 正式版](https://github.com/FeoEarth/CodaAndroid/releases/tag/v0.1.7) | 14 | [源码 ZIP](https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.7/Coda-Android-v0.1.7-14-source.zip) | [SHA256SUMS](https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.7/SHA256SUMS) |
+| [0.1.8 Beta 1](https://github.com/FeoEarth/CodaAndroid/releases/tag/v0.1.8-beta.1) | 17 | [源码 ZIP](https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.8-beta.1/Coda-Android-v0.1.8-beta.1-17-source.zip) | [SHA256SUMS](https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.8-beta.1/SHA256SUMS) |
 
-Windows 用户请将输出与校验文件中的 SHA-256 比对。校验不符时请勿安装。签名证书指纹见 [0.1.7 发布说明](https://github.com/FeoEarth/CodaAndroid/releases/tag/v0.1.7)。
+将三个文件保存到同一目录。在 Linux 运行 `sha256sum -c SHA256SUMS`，在 macOS 运行 `shasum -a 256 -c SHA256SUMS`。在 Windows PowerShell 运行 `Get-FileHash -Path *.apk, *-source.zip -Algorithm SHA256`，将输出与校验文件比对。只下载 APK 时，可单独比对发布说明中的 SHA-256。校验不符时请勿安装。
 
 </details>
 
-## 0.1.7 构建 14 的变化
+## 0.1.8 Beta 1 的变化
 
-- 喜欢歌单按平台详情顺序播放。分页、迁移及收藏状态以实际返回的曲目为准。
-- 跨平台取源会比对录音版本、艺人、时长和 ISRC，减少现场版、伴奏或翻唱误匹配。
-- 改进扫码二次验证、短信区号处理、输入法选词和搜索体验。
-- 修复桌面快捷方式与 Android Auto 封面的应用定位。更新检查与插件、iCloud Drive 模块相互独立。
+- **桌面歌词**　在「设置 → 歌词」或播放页的更多菜单开启。允许在其他应用上层显示后，回到桌面即可看到当前歌词。可以拖动、居中、调整字号或锁定并允许触摸穿透。详见[使用说明](DEVICE-INTEGRATION.md#桌面歌词)和[隐私说明](PRIVACY.md)。
+- **横屏播放器**　在底栏播放器下半部左右拖动可预览时间，松手后跳转。底栏会避开系统手势区，上滑仍可展开播放页。
+- **Cover Flow**　手机横屏时，顶部标题、返回键与底部两组快捷入口按安全区对齐。拖动封面时直接跟随手指，松手后回弹。
+- **大屏与分屏**　窗口足够宽时，设置页左右两栏可分别滚动。平板歌词侧栏固定在右侧，可上下浏览歌词，当前句居中高亮。
+
+## 0.1.8 Beta 1 的变化
+
+- 平板宽屏采用顶部账号与设置按钮、底部三段式导航和播放器。歌单和专辑详情左侧显示封面和搜索框，右侧显示曲目。
+- 在支持的页面可切换封面流和普通视图。分屏缩窄时自动切换至紧凑布局，调整窗口后保留浏览位置。折叠屏在分隔铰链处避让。
+- 跨平台歌词匹配由插件的「歌词」权限独立控制。关闭「搜索」或「音频自动选源」后仍可匹配歌词。应用可能向插件发送歌名、歌手和别名。手动输入关键词仍需「搜索」权限。详见[歌词匹配](docs/lyrics-fusion.md)和[隐私说明](PRIVACY.md)。
 
 ## 快速上手
 
@@ -67,7 +73,7 @@ Windows 用户请将输出与校验文件中的 SHA-256 比对。校验不符时
 | 最近播放 | 本机保留最近播放的 500 首不同歌曲，也可以切换到支持播放记录的已登录平台。 |
 | 音乐云盘 | 合并搜索已登录平台的云盘，按平台分组播放。上传和删除取决于插件提供的能力。 |
 | [选择音源](docs/plugin-android.md) | 跨平台匹配同一录音，比较可用音质，为 Wi-Fi 和移动网络分别设置播放音质。 |
-| [查看歌词](docs/lyrics-fusion.md) | 显示逐字歌词、对唱、和声、翻译和罗马音，切换歌词来源或调整时间轴。 |
+| [查看歌词](docs/lyrics-fusion.md) | 显示逐字歌词、对唱、和声、翻译和罗马音，切换歌词来源或调整时间轴。离开应用后可使用[桌面歌词](DEVICE-INTEGRATION.md#桌面歌词)。 |
 | [连续播放](AUTOMIX.md) | 用 BeatNet 智能对拍或固定交叉淡化衔接歌曲，也可单独开启响度均衡。 |
 | [管理歌单](docs/library-and-transfers.md) | 收藏到本地或平台歌单，预览跨平台匹配结果，迁移歌单并同步新增曲目。 |
 | [跨设备接续](docs/cross-device.md) | 通过共享文件夹或 iCloud Drive 接续播放，按设备查看听歌报告。 |
@@ -175,6 +181,6 @@ Windows 用户请将输出与校验文件中的 SHA-256 比对。校验不符时
 
 上游代码、图标及第三方组件保留各自的版权与许可证声明。具体适用范围见各版本源码的 SPDX 标识及 [ThirdPartyNotices](ThirdPartyNotices)。上游许可与致谢见原项目的 [LICENSE](https://github.com/Wow-CaiCai/Coda/blob/6bcc56c13a02091a90ef7bd1dc4d9104855700cd/LICENSE) 和 [README](https://github.com/Wow-CaiCai/Coda/blob/6bcc56c13a02091a90ef7bd1dc4d9104855700cd/README.md)。
 
-[v0.1.7 标签](https://github.com/FeoEarth/CodaAndroid/tree/v0.1.7)及[构建 14 源码包](https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.7/Coda-Android-v0.1.7-14-source.zip)包含对应源代码、构建脚本、许可原文和改编说明。分发修改版本或 APK 时，请遵守适用许可证的源码提供要求。软件按现状提供，不附带保证。
+[各版本的发行页](https://github.com/FeoEarth/CodaAndroid/releases)附有对应的完整源码包，包含构建脚本、许可原文和改编说明。分发修改版本或 APK 时，请遵守适用许可证的源码提供要求。软件按现状提供，不附带保证。
 
 软件的开源许可不包含音乐、歌词、封面及音乐平台的内容版权或商标授权。

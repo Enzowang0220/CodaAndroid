@@ -752,7 +752,7 @@ internal fun CompatibleGlassSurface(
         if (motion) CodaMotion.press else snap(), label = "Glass press")
     val hold by animateFloatAsState(if (engaged && motion) 1f else 0f,
         if (!motion) snap() else if (engaged) tween(180, delayMillis = 310) else CodaMotion.press, label = "Glass hold")
-    val observation = if (motion && (interactive || role == GlassRole.Floating || role == GlassRole.Sidebar)) {
+    val observation = if (motion && (interactive || role == GlassRole.Floating)) {
         Modifier.trackGlassTouch(touch)
     } else Modifier
     Box(modifier.then(observation).drawWithContent {

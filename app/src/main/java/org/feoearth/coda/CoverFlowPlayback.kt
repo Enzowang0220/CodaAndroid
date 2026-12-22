@@ -170,16 +170,11 @@ internal fun CoverFlowPlayButton(
     val pauses = isCurrent && isPlaying
     val isLoading = playback.loading(target)
     val buttonSize = (sideDp * 0.17f).coerceIn(36.dp, 48.dp)
-    val iconSize = buttonSize * 0.44f
+    val iconSize = buttonSize * 0.42f
     val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
-            .padding(8.dp)
-            .size(buttonSize)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.45f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.25f), CircleShape)
             .semantics { contentDescription = if (pauses) "暂停" else "播放" }
             .clickable(
                 interactionSource = interactionSource,
@@ -188,7 +183,13 @@ internal fun CoverFlowPlayButton(
                 onClick = {
                     if (isCurrent) playback.toggleOrPlay(target) else onPlay()
                 },
-            ),
+            )
+            .dockPressFeedback(interactionSource)
+            .padding(8.dp)
+            .size(buttonSize)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.45f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.25f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         CoverFlowPlaybackGlyph(isLoading, pauses, iconSize)

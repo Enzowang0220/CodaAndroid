@@ -62,9 +62,15 @@ internal fun ManualLyricsDialog(model: CodaModel, track: Track, close: () -> Uni
         focus.clearFocus()
         if (query.isNotBlank()) submitted = query.trim() to (submitted.second + 1)
     }
-    LaunchedEffect(track.id, binding, source, submitted) {
+    val searchable = remember(installed) {
+        choices.filter { choice ->
+            choice.provider?.let { PluginHub.supports(it, "search@1", "searchSongs") } ?: true
+        }
+    }
+    val canSearch = source in searchable
+    LaunchedEffect(track.id, binding, source, submitted, canSearch) {
         results = emptyList()
-        if (binding == null) return@LaunchedEffect
+        if (binding == null || !canSearch) return@LaunchedEffect
         error = false
         searching = true
         try {
@@ -95,7 +101,11 @@ internal fun ManualLyricsDialog(model: CodaModel, track: Track, close: () -> Uni
                     for (provider in choices) {
                         CodaMenuItem(provider.label, selected = source == provider,
                             mark = if (source == provider) null else provider.provider?.let { PlatformMarks[it] },
-                            subtitle = if (lyrics.sourceEnabled(provider)) null else "未自动匹配，可手动搜索") {
+                            subtitle = when {
+                                provider !in searchable -> "未启用手动搜索"
+                                !lyrics.sourceEnabled(provider) -> "未自动匹配，可手动搜索"
+                                else -> null
+                            }) {
                             source = provider
                             providers.dismiss()
                             search()
@@ -103,9 +113,10 @@ internal fun ManualLyricsDialog(model: CodaModel, track: Track, close: () -> Uni
                     }
                 }
             }
-            TextButton(onClick = search, enabled = query.isNotBlank()) { Text("搜索") }
+            TextButton(onClick = search, enabled = canSearch && query.isNotBlank()) { Text("搜索") }
         }
         when {
+            !canSearch -> Text("该来源无法手动搜索，请检查插件的「搜索」权限。歌词自动优选不受此开关影响。")
             searching -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).size(22.dp))
             error -> Text("搜索失败，请重试")
             results.isEmpty() -> Text("未找到歌曲")

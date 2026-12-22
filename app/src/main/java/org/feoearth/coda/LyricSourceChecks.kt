@@ -17,7 +17,7 @@ internal class LyricSourceChecks(private val publish: (LyricSourceCheck) -> Unit
         if (!available && source != native && gateway is ProviderLyricGateway) {
             if (source == LyricSource.Amll && gateway.amll == null) return
             val provider = source.provider
-            if (provider != null && !PluginHub.supports(provider, "search@1", "searchSongs")) return
+            if (provider != null && !PluginHub.canMatchLyrics(provider)) return
         }
         record(source, available)
     }

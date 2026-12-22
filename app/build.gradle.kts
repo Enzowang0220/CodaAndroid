@@ -43,8 +43,8 @@ android {
         applicationId = "org.feoearth.coda"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.1.7"
+        versionCode = 17
+        versionName = "0.1.8-beta.1"
         buildConfigField("String", "COMMIT", "\"$diagnosticCommit\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
@@ -179,8 +179,10 @@ dependencies {
     implementation("androidx.car.app:app:1.7.0")
     // Installs the baseline profiles bundled by Compose/Media3 for sideloaded APKs (faster cold start).
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.0")
+    // AndroidX publishes constraints for the entire Lifecycle family.
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
+    implementation("androidx.lifecycle:lifecycle-process")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("dev.chrisbanes.haze:haze:1.6.10")

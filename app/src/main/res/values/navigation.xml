@@ -107,8 +107,6 @@
     <string name="nav_track_actions">歌曲操作</string>
     <string name="nav_no_tracks">暂无歌曲</string>
     <string name="nav_library_more">我的音乐</string>
-    <string name="nav_music">音乐</string>
-    <string name="nav_mine">我的</string>
     <string name="nav_favorites_search">在本地收藏中搜索</string>
     <string name="nav_play_rank">播放排行</string>
     <string name="nav_all_saved">我的收藏</string>
@@ -136,4 +134,10 @@
     <string name="nav_artist_recs">推荐歌手</string>
     <string name="nav_charts">排行榜</string>
     <string name="nav_no_charts">暂无排行榜</string>
+    <plurals name="nav_platform_count">
+        <item quantity="one">%1$d 个平台</item>
+        <item quantity="other">%1$d 个平台</item>
+    </plurals>
+    <string name="nav_standard_style">切换到一般样式</string>
+    <string name="nav_cover_flow">切换到封面流</string>
 </resources>

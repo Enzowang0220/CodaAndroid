@@ -13,7 +13,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
@@ -28,14 +29,10 @@ internal fun LocalFavoriteTargets(model: CodaModel, track: Track, query: String,
     val showFavorite = "本地收藏".contains(query.trim())
     if (!local && !showFavorite) return
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(PlayerIcons.Folder, null, Modifier.size(22.dp))
-            Column(Modifier.weight(1f).semantics { heading() }) {
-                Text("本地", style = MaterialTheme.typography.titleSmall)
-                Text("仅保存在此设备，不上传", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp).semantics(mergeDescendants = true) { heading() },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("本地", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text("仅保存在此设备，不上传", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (showFavorite) DeviceFavorite(model.references, track, added)
         if (local) LocalPlaylistRows(track.id, query, added)
@@ -51,9 +48,9 @@ private fun DeviceFavorite(references: LibraryReferences, track: Track, added: (
     when {
         references.failed || references.favoriteReadFailed ->
             FavoriteRetry("无法读取本地收藏", references::retryFavorites)
-        !references.loaded -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        !references.loaded -> FavoriteLoading()
         else -> {
-            LocalFavoriteRow("本地收藏", if (selected) "已收藏 · 点按移除" else "点按收藏",
+            LocalFavoriteRow("本地收藏", if (selected) "已包含这首歌" else "我的收藏",
                 selected, working, !working) {
                 if (working) return@LocalFavoriteRow
                 working = true
@@ -129,19 +126,19 @@ private fun LocalPlaylistRows(id: String, query: String, added: (String) -> Unit
     val targets = result
     when {
         readFailed -> FavoriteRetry("无法读取本地歌单") { retry++ }
-        targets == null && loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-        targets == null -> MutedText("请先将歌曲导入本地曲库，再加入本地歌单")
+        targets == null && loading -> FavoriteLoading()
+        targets == null -> FavoriteNotice("请先将歌曲导入本地曲库，再加入本地歌单")
         else -> {
-            if (targets.page.groups.isEmpty()) MutedText(if (query.isBlank()) "暂无本地歌单" else "没有匹配的本地歌单")
+            if (targets.page.groups.isEmpty()) FavoriteNotice(if (query.isBlank()) "暂无本地歌单" else "没有匹配的本地歌单")
             targets.page.groups.forEach { group ->
                 val count = targets.occurrences[group.key] ?: 0
                 val action = when (count) {
-                    0 -> "点按添加"
-                    1 -> "已收藏 · 点按移除"
+                    0 -> "${group.count} 首"
+                    1 -> "${group.count} 首 · 已包含这首歌"
                     else -> "已收录 $count 次 · 点按全部移除"
                 }
                 val writing = pending?.playlist == group.key
-                LocalFavoriteRow(group.title, "${group.count} 首 · $action", count > 0, writing, !loading && !saving, group) {
+                LocalFavoriteRow(group.title, action, count > 0, writing, !loading && !saving, group) {
                     applyEdit(LocalPlaylistEdit.Membership(group.key, count == 0, count))
                 }
             }
@@ -164,7 +161,7 @@ private fun LocalFavoriteRow(
     val focus = LocalFocusManager.current
     val view = LocalView.current
     var lastTap by remember(group?.key) { mutableLongStateOf(-1000L) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+    val action = Modifier.semantics { stateDescription = if (selected) "已收藏，点按移除" else "未收藏，点按添加" }
         .toggleable(selected, enabled, Role.Checkbox) {
             val now = SystemClock.elapsedRealtime()
             if (now - lastTap >= 350) {
@@ -174,18 +171,6 @@ private fun LocalFavoriteRow(
                 change()
             }
         }
-        .padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (group == null) FavoriteGlyph(selected,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            Modifier.size(36.dp).padding(6.dp))
-        else Artwork(Track(group.key, group.title, "", artwork = group.cover), Modifier.size(36.dp), pixels = 128)
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(detail, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (working) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        } else CodaCheck(selected)
-    }
+    val cover = group?.let { Track(it.key, it.title, "", artwork = it.cover) }
+    FavoriteRow(title, detail, cover, selected, working, action, local = true)
 }

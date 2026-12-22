@@ -52,23 +52,27 @@ internal fun LibraryRecents(
                 },
             ))
     }
-    Column(Modifier.widthIn(max = 700.dp).fillMaxSize()) {
+    val wide = LocalWideBrowse.current
+    Column(Modifier.widthIn(max = if (wide) Dp.Infinity else 700.dp).fillMaxSize()) {
         if (showBack) CatalogBackBar(origin, title, back)
-        else Box(Modifier.padding(horizontal = catalogInset(false))) { PageTitle(title) }
-        if (providers.isNotEmpty()) {
-            CollectionPlatformFilterRow(providers, if (local) null else platform ?: providers.singleOrNull(), catalogInset(false),
-                allTitle = if (providers.size > 1) stringResource(R.string.nav_all_online) else null,
-                allSelected = !local && platform == null,
-                leading = {
-                    CodaFilter(local, { if (!local) onPage(PhonePage.History, null) }) {
-                        Text(stringResource(R.string.nav_local))
-                    }
-                }) { selected ->
-                if (local || platform != selected) onPage(PhonePage.OnlineHistory, selected)
+        val sourcesMenu: @Composable () -> Unit = {
+            if (providers.isNotEmpty()) {
+                CollectionPlatformFilterRow(providers, if (local) null else platform ?: providers.singleOrNull(), if (wide) 0.dp else catalogInset(false),
+                    allTitle = if (providers.size > 1) stringResource(R.string.nav_all_online) else null,
+                    allSelected = !local && platform == null,
+                    leading = {
+                        CodaFilter(local, { if (!local) onPage(PhonePage.History, null) }) {
+                            Text(stringResource(R.string.nav_local))
+                        }
+                    }) { selected ->
+                    if (local || platform != selected) onPage(PhonePage.OnlineHistory, selected)
+                }
             }
         }
+        if (!wide) sourcesMenu()
         val content: @Composable () -> Unit = {
-            SongCollectionPanel(model, tracks, null, label + " · " + stringResource(R.string.nav_song_count, tracks.size),
+            val cover = if (wide) Track(owner, title, label, artwork = tracks.firstOrNull()?.artwork) else null
+            SongCollectionPanel(model, tracks, cover, label + " · " + stringResource(R.string.nav_song_count, tracks.size),
                 stringResource(R.string.nav_recent_search), bottom, loading, failed && local, model::retryLibrary,
                 showProvider = local || sources.size > 1,
                 emptyContent = {
@@ -84,6 +88,7 @@ internal fun LibraryRecents(
                     }
                 },
                 filters = {
+                    if (wide) sourcesMenu()
                     states.forEachIndexed { i, state ->
                         if (state.error) Row(Modifier.fillMaxWidth().padding(horizontal = catalogInset(false)),
                             verticalAlignment = Alignment.CenterVertically) {

@@ -86,7 +86,7 @@ internal enum class PhonePage(val title: String) {
 @Composable
 internal fun PhonePages(
     model: CodaModel, pageStates: SaveableStateHolder, destination: PhoneDestination,
-    searchEditor: SearchEditor, bottom: Dp, wide: Boolean,
+    searchEditor: SearchEditor, bottom: Dp, wide: Boolean, collections: CollectionsSelection,
     searchKeywords: SearchSuggestions?,
     onSongs: (MusicProvider, String) -> Unit,
     onPage: (PhonePage, MusicProvider?) -> Unit, onExploreCategory: (String, MusicProvider?) -> Unit,
@@ -107,14 +107,14 @@ internal fun PhonePages(
     }
     if (page == PhonePage.Files) {
         pageStates.SaveableStateProvider(destination.pageStateKey) {
-            LocalMusicScreen(model, bottom, showBack = !wide || !destination.isSidebarRoot, onBack,
+            LocalMusicScreen(model, bottom, showBack = !wide, onBack,
                 downloads = { onPage(PhonePage.Downloads, null) })
         }
         return
     }
     if (page == PhonePage.Downloads) {
         pageStates.SaveableStateProvider(destination.pageStateKey) {
-            DownloadsScreen(model, destination.downloadRoute, bottom, showBack = !wide || !destination.isSidebarRoot,
+            DownloadsScreen(model, destination.downloadRoute, bottom, showBack = !wide,
                 back = onBack, open = onDownloads)
         }
         return
@@ -130,7 +130,7 @@ internal fun PhonePages(
     val tabVisible = LocalPhoneTabVisible.current
     if (page == PhonePage.History || page == PhonePage.OnlineHistory || page == PhonePage.Cloud) {
         pageStates.SaveableStateProvider(destination.pageStateKey) {
-            val showBack = !wide || !destination.isSidebarRoot
+            val showBack = !wide
             if (page == PhonePage.Cloud) {
                 CloudLibrary(model, platform, bottom, showBack, onBack) { onPage(PhonePage.Cloud, it) }
             } else {
@@ -205,10 +205,10 @@ internal fun PhonePages(
             return@SaveableStateProvider
         }
         if (page == PhonePage.Collections) {
-            LibraryCollections(model, bottom, wide, showBack = !wide || !destination.isSidebarRoot, onBack, onCollection, onManageAccounts)
+            LibraryCollections(model, bottom, wide, collections, showBack = !wide, onBack, onCollection, onManageAccounts)
             return@SaveableStateProvider
         }
-        if (!wide && page == PhonePage.Favorites) {
+        if (page == PhonePage.Favorites) {
             LocalFavorites(model, bottom, onBack)
             return@SaveableStateProvider
         }
@@ -217,19 +217,19 @@ internal fun PhonePages(
                 model = model,
                 bottom = bottom,
                 wide = wide,
-                showBack = !wide || !destination.isSidebarRoot,
+                showBack = !wide,
                 back = onBack,
                 onManageAccounts = onManageAccounts,
             )
             return@SaveableStateProvider
         }
         if (page != null && (page == PhonePage.CreatedPlaylists || page == PhonePage.SavedPlaylists ||
-                !wide && subscriptionKind != null)) {
+                subscriptionKind != null)) {
             LibrarySectionPage(model, page, subscriptionKind, platform, bottom, wide, onBack, onCollection)
             return@SaveableStateProvider
         }
         Column(Modifier.widthIn(max = 700.dp).fillMaxSize()) {
-            if (page != null && (!wide || !destination.isSidebarRoot)) BackLabel(tab.title, onBack)
+            if (page != null && !wide) BackLabel(tab.title, onBack)
             LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = bottom + 16.dp)) {
                 item {
                     val source = platform

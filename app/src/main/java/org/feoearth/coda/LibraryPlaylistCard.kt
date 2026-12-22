@@ -81,7 +81,7 @@ internal fun LibraryPlaylistCard(
         CodaMenu(menu, title, anchorVisible = visible, alignment = Alignment.Start) {
             CodaMenuItem("播放", PlayerIcons.Play) {
                 menu.dismiss()
-                if (item.current(model)) model.playSidebarPlaylist(entry)
+                if (item.current(model)) model.playLibraryPlaylist(entry)
             }
             CodaMenuItem("打开歌单", PlayerIcons.Note) { menu.dismiss(); show() }
             val actions = item.changes(model)

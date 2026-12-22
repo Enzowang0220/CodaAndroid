@@ -8,13 +8,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 
 private const val LikesTitle = "我喜欢的音乐"
 
@@ -36,7 +33,7 @@ internal fun LazyListScope.cloudFavoriteRows(
     if (showLikes) item("likes:$source") {
         val included = library.liked(track)
         val readable = included != null || library.canReadLikes(provider)
-        FavoriteTarget(null, included, permitted = canLike && readable, loading = data.loading && canLike,
+        FavoriteTarget(null, included, display = liked, permitted = canLike && readable, loading = data.loading && canLike,
             library = library, actions = actions, unavailable = if (!canLike) "平台不支持喜欢操作" else "平台无法查询喜欢状态")
     }
     val lists = if (canEdit) favoritePlaylists(provider, data.entries, query) else emptyList()
@@ -55,11 +52,11 @@ internal fun LazyListScope.cloudFavoriteRows(
     }
     item("status:$source") {
         when {
-            data.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            data.loading -> FavoriteLoading()
             data.error != null -> FavoriteRetry(data.error) { library.refresh(provider) }
-            !canEdit -> MutedText("该平台不支持编辑其他歌单")
-            lists.isEmpty() && query.isEmpty() -> MutedText("暂无可编辑歌单")
-            lists.isEmpty() && !showLikes -> MutedText("没有找到匹配的歌单")
+            !canEdit -> FavoriteNotice("该平台不支持编辑其他歌单")
+            lists.isEmpty() && query.isEmpty() -> FavoriteNotice("暂无可编辑歌单")
+            lists.isEmpty() && !showLikes -> FavoriteNotice("没有找到匹配的歌单")
         }
     }
 }
@@ -67,12 +64,12 @@ internal fun LazyListScope.cloudFavoriteRows(
 @Composable
 private fun FavoriteTarget(
     entry: CatalogEntry?, included: Boolean?, permitted: Boolean, loading: Boolean,
-    library: ScriptLibrary, actions: FavoriteActions, unavailable: String,
+    library: ScriptLibrary, actions: FavoriteActions, unavailable: String, display: CatalogEntry? = entry,
 ) {
     val pending = actions.pending == (entry?.let { "list:${it.playlistHandle}" } ?: "likes") || loading && included == null
     val focus = LocalFocusManager.current
     val view = LocalView.current
-    val title = entry?.title ?: LikesTitle
+    val title = display?.title?.takeIf { it.isNotBlank() } ?: LikesTitle
     val state = when {
         pending -> "正在更新"
         !permitted -> unavailable
@@ -85,35 +82,20 @@ private fun FavoriteTarget(
         true -> "从歌单移除"
         false -> "收藏到歌单"
     }
-    val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { stateDescription = state }
+    val detail = display?.songCountLabel ?: if (entry == null) "红心歌曲" else "歌单"
+    val subtitle = when {
+        !permitted -> state
+        included == true -> "$detail · 已包含这首歌"
+        else -> detail
+    }
+    val action = Modifier.semantics { stateDescription = state }
         .clickable(enabled = permitted && !pending && !library.busy && !actions.working,
             role = Role.Button, onClickLabel = label) {
             focus.clearFocus()
             if (included != null) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            // A liked-list cover is presentation only. Its mutation must still target likes.
             actions.select(entry, included)
-        }.padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (entry != null) Artwork(entry.displayTrack(), Modifier.size(36.dp), pixels = 128)
-        else Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-            FavoriteGlyph(included, if (included == true) colors.primary else colors.onSurfaceVariant,
-                Modifier.size(24.dp))
         }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val subtitle = when {
-                !permitted -> state
-                entry != null -> entry.songCountLabel
-                else -> null
-            }
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelMedium,
-                color = colors.onSurfaceVariant)
-        }
-        when {
-            pending -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            !permitted -> Unit
-            included == null -> Text("查询", color = colors.primary, style = MaterialTheme.typography.labelLarge)
-            else -> CodaCheck(included)
-        }
-    }
+    val artwork = display?.takeIf { entry != null || !it.artwork.isNullOrBlank() }?.displayTrack()
+    FavoriteRow(title, subtitle, artwork, included, pending, action, queryable = included == null && permitted)
 }

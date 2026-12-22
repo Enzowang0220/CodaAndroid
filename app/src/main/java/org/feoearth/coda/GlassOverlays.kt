@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -33,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -117,12 +116,19 @@ internal fun CodaThemedDialog(
 
 @Composable
 internal fun GlassPlaylistWindow(
-    title: String, dismiss: () -> Unit, actions: (@Composable RowScope.() -> Unit)? = null,
-    headerAction: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
+    title: String, dismiss: () -> Unit, actions: (@Composable RowScope.(close: () -> Unit) -> Unit)? = null,
+    headerAction: (@Composable () -> Unit)? = null, motion: PanelMotion = rememberPanelMotion(dismiss),
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     TrackCodaOverlayVisibility()
-    CodaThemedDialog(onDismissRequest = dismiss) {
-        CompatibleGlassSurface(Modifier.widthIn(max = 460.dp).fillMaxWidth().semantics { paneTitle = title },
+    CodaThemedDialog(onDismissRequest = motion.close) {
+        CompatibleGlassSurface(Modifier.widthIn(max = 460.dp).fillMaxWidth().blockWhileClosing(motion).graphicsLayer {
+            val fraction = motion.progress.value
+            alpha = fraction
+            scaleX = .94f + .06f * fraction
+            scaleY = scaleX
+            translationY = (1f - fraction) * 14.dp.toPx()
+        }.semantics { paneTitle = title },
             ContinuousGlassShape(26.dp), GlassRole.Panel, sampleSurface = true, blocksTouches = true) {
             val cardColor = LocalSettingsCardColor.current ?: settingsCardColor(wide = false)
             CompositionLocalProvider(LocalSettingsCardColor provides cardColor) {
@@ -130,13 +136,12 @@ internal fun GlassPlaylistWindow(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(title, Modifier.weight(1f), fontSize = 22.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold)
                         headerAction?.invoke()
-                        CompatibleGlassSurface(scene = inlineGlassScene, interactive = true) {
-                            IconButton(onClick = dismiss) { Icon(Icons.Default.Close, "关闭$title") }
-                        }
+                        PlaylistControl(Icons.Default.Close, "关闭$title", player = false, click = motion.close)
                     }
                     content()
-                    if (actions != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        content = actions)
+                    if (actions != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                        actions(motion.close)
+                    }
                 }
             }
         }
