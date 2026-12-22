@@ -1,0 +1,56 @@
+name: Release
+run-name: Release ${{ github.ref_name }}
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'FeoEarth/CodaAndroid' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Locate signed release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -e --arg tag "$GITHUB_REF_NAME" --arg sha "$GITHUB_SHA" '
+              .[] | select(.tag_name == $tag and .target_commitish == $sha and .draft and
+                (.prerelease | not) and (.assets | length == 3) and
+                all(.assets[]; .state == "uploaded" and .size > 0))' > "$RUNNER_TEMP/draft.json"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release"
+      - name: Verify APK, signing certificate, license texts and corresponding source
+        run: |
+          set -euo pipefail
+          tools/verify-release.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/release" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release="repos/$GITHUB_REPOSITORY/releases/$(jq -er '.id' "$RUNNER_TEMP/draft.json")"
+          gh api "$release" | jq -e --slurpfile old "$RUNNER_TEMP/draft.json" '
+            .draft and (.prerelease | not) and .tag_name == $old[0].tag_name and
+            .target_commitish == $old[0].target_commitish and
+            ([.assets[].id] | sort) == ([$old[0].assets[].id] | sort)' > /dev/null
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api --method PATCH "$release" -F draft=false -f make_latest=true --jq .html_url

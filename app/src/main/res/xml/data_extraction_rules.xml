@@ -1,0 +1,19 @@
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="coda.xml" />
+        <exclude domain="sharedpref" path="audio-sources.xml" />
+        <exclude domain="sharedpref" path="network-options.xml" />
+        <exclude domain="sharedpref" path="local-sources.xml" />
+        <exclude domain="sharedpref" path="download-exports.xml" />
+        <exclude domain="sharedpref" path="driving.xml" />
+        <exclude domain="sharedpref" path="bluetooth-lyrics.xml" />
+        <exclude domain="sharedpref" path="coda-diagnostics.xml" />
+        <exclude domain="sharedpref" path="official-audio-index.xml" />
+        <exclude domain="database" path="local-music.db" />
+        <exclude domain="database" path="local-music.db-wal" />
+        <exclude domain="database" path="local-music.db-shm" />
+    </device-transfer>
+</data-extraction-rules>

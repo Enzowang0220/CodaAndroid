@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Install Android toolchain
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - name: Build and lint
+        run: ./gradlew :app:assembleDebug :app:lintDebug
+      - name: Test
+        run: |
+          node --test tools/test-login-page.cjs
+          ./gradlew :app:testDebugUnitTest
+      - name: Build universal APK and test release identity (unsigned)
+        run: |
+          ./gradlew :app:assembleRelease :app:testReleaseUnitTest \
+            --tests '*MediaEntryTest' --tests '*LegacyAutoTest' --tests '*AndroidReleasesTest' \
+            --tests '*PerformanceIntegrationRegressionTest' --tests '*DistributionNoticesTest'
