@@ -80,7 +80,8 @@ internal fun SettingsLine(
     val colors = MaterialTheme.colorScheme
     val text = if (accent) colors.primary else colors.onSurface
     val foreground = if (enabled) text else text.copy(alpha = .38f)
-    val click = if (action == null) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = action)
+    val click = if (action == null) Modifier else Modifier.clickable(null,
+        pressIndication(PressFeedback.Row, colors.onSurface), enabled = enabled, role = Role.Button, onClick = action)
     Row(Modifier.fillMaxWidth().then(click).heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         if (icon != null || mark != null) Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
@@ -129,7 +130,8 @@ internal fun SettingsToggle(
     val colors = MaterialTheme.colorScheme
     val foreground = colors.onSurface.copy(alpha = if (enabled) 1f else .38f)
     val interaction = remember { MutableInteractionSource() }
-    Row(Modifier.fillMaxWidth().toggleable(checked, interactionSource = interaction, indication = null,
+    Row(Modifier.fillMaxWidth().toggleable(checked, interactionSource = interaction,
+        indication = pressIndication(PressFeedback.Row, colors.onSurface),
         enabled = enabled, role = Role.Switch, onValueChange = change)
         .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

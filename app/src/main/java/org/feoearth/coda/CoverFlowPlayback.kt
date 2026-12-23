@@ -5,12 +5,10 @@ package org.feoearth.coda
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -171,20 +169,18 @@ internal fun CoverFlowPlayButton(
     val isLoading = playback.loading(target)
     val buttonSize = (sideDp * 0.17f).coerceIn(36.dp, 48.dp)
     val iconSize = buttonSize * 0.42f
-    val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
             .semantics { contentDescription = if (pauses) "暂停" else "播放" }
             .clickable(
-                interactionSource = interactionSource,
-                indication = null,
+                interactionSource = null,
+                indication = pressIndication(PressFeedback.Action, Color.White),
                 role = Role.Button,
                 onClick = {
                     if (isCurrent) playback.toggleOrPlay(target) else onPlay()
                 },
             )
-            .dockPressFeedback(interactionSource)
             .padding(8.dp)
             .size(buttonSize)
             .clip(CircleShape)
@@ -198,6 +194,5 @@ internal fun CoverFlowPlayButton(
 
 @Composable
 internal fun CoverFlowPlaybackGlyph(loading: Boolean, pauses: Boolean, size: Dp) {
-    if (loading) CircularProgressIndicator(Modifier.size(size), color = Color.White, strokeWidth = 2.dp)
-    else PlaybackGlyph(pauses, size, Color.White, announce = false)
+    TransportGlyph(pauses, rememberLoadingMotion { loading }, size, Color.White, size, 2.dp)
 }

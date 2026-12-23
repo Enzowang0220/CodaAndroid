@@ -45,6 +45,44 @@ class PlayerTransitionRenderTest : CodaSettingsComposeFixture() {
         return file
     }
 
+    @Test
+    @Config(sdk = [26, 35])
+    @Suppress("DEPRECATION")
+    fun textureBudgetIncludesAllCanvasLayersAndTrimKeepsTheActiveImageUsable() {
+        val app = RuntimeEnvironment.getApplication()
+        val source = artwork().toURI().toString()
+        FluidTexture.trimMemory(hidden = false)
+        val cover = runBlocking { requireNotNull(FluidTexture.load(app, source)) }
+        assertSame(cover, FluidTexture.cached(source))
+        val shader = android.os.Build.VERSION.SDK_INT >= 33
+        assertEquals(!shader, cover.canvasReady)
+        val weight = cover.width * cover.height * if (shader) 20 else 12
+        assertEquals(weight, cover.cacheWeightBytes)
+        runBlocking { cover.prepareCanvas() }
+        val base = cover.canvas
+        val combined = base.byteCount + cover.feathered.byteCount + cover.motif.byteCount
+        assertEquals(weight, combined + if (shader) cover.raw.byteCount else 0)
+        runBlocking { cover.prepareCanvas() }
+        assertSame(base, cover.canvas)
+        val memo = FastLruCache<String, String>(4, clearOnLowMemory = true)
+        val state = FastLruCache<String, String>(4)
+        memo["key"] = "derived"
+        state["key"] = "kept"
+        app.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        assertSame(cover, FluidTexture.cached(source))
+        assertEquals("derived", memo["key"])
+        app.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+        assertNull(FluidTexture.cached(source))
+        assertNull(memo["key"])
+        assertEquals("kept", state["key"])
+        memo["key"] = "again"
+        app.onLowMemory()
+        assertNull(memo["key"])
+        assertEquals("kept", state["key"])
+        assertFalse(cover.canvas.isRecycled)
+        assertEquals(255, Color.alpha(cover.canvas.getPixel(1, 1)))
+    }
+
     @Test fun frozenShaderMatchesDirectFullResolutionDraw() {
         val app = RuntimeEnvironment.getApplication()
         val shader = AgslFluidRenderer(app)

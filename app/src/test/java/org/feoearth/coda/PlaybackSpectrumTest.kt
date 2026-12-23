@@ -68,6 +68,72 @@ class PlaybackSpectrumTest {
     }
 
     @Test
+    fun blockDownmixMatchesSampleDecoderForSplitBuffersAndAllFormats() {
+        val formats = intArrayOf(C.ENCODING_PCM_8BIT, C.ENCODING_PCM_16BIT, C.ENCODING_PCM_16BIT_BIG_ENDIAN,
+            C.ENCODING_PCM_24BIT, C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT)
+        val random = kotlin.random.Random(84)
+        for (encoding in formats) for (ch in intArrayOf(1, 2, 6)) {
+            val stride = pcmBytes(encoding) * ch
+            val start = 5
+            val frames = 693
+            val bytes = random.nextBytes(start + stride * frames + 2)
+            val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).put(bytes)
+            if (encoding == C.ENCODING_PCM_FLOAT) {
+                buffer.putFloat(start, Float.NaN)
+                buffer.putFloat(start + 4, Float.POSITIVE_INFINITY)
+                buffer.putFloat(start + 8, -7f)
+            }
+            val pcm = buffer.asReadOnlyBuffer().order(ByteOrder.nativeOrder())
+            val expected = pcm.duplicate().order(ByteOrder.nativeOrder())
+            expected.position(start)
+            val actual = FloatArray(frames + 7) { -3f }
+            copySpectrumPcm(pcm, start, ch, encoding, actual, 3, 181)
+            copySpectrumPcm(pcm, start + stride * 181, ch, encoding, actual, 184, frames - 181)
+            if (ch <= 2 && (encoding == C.ENCODING_PCM_16BIT || encoding == C.ENCODING_PCM_FLOAT)) {
+                assertEquals(buffer.position(), pcm.position())
+            }
+            assertEquals(-3f, actual[2], 0f)
+            assertEquals(-3f, actual[frames + 3], 0f)
+            for (i in 0 until frames) {
+                var sum = 0f
+                repeat(ch) { sum += readPcm(expected, encoding) }
+                assertEquals(sum * (1f / ch), actual[i + 3], 0f)
+            }
+        }
+    }
+
+    @Test
+    fun samplingLeavesTheSinkPositionMarkAndOrderIntact() {
+        val spectrum = PlaybackSpectrum()
+        PlaybackSpectrumSource.readers.incrementAndGet()
+        try {
+            for (encoding in intArrayOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT, C.ENCODING_PCM_24BIT)) {
+                for (order in listOf(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)) {
+                    spectrum.configure(48_000, 2, encoding)
+                    val pcm = ByteBuffer.allocateDirect(9000).asReadOnlyBuffer().order(order)
+                    pcm.position(1).mark()
+                    val frameBytes = 2 * pcmBytes(encoding)
+                    val split = 3 + 111 * frameBytes
+                    val end = 3 + 1024 * frameBytes
+                    pcm.position(split)
+                    spectrum.accept(pcm, 3, split)
+                    assertEquals(split, pcm.position())
+                    pcm.position(end)
+                    spectrum.accept(pcm, split, end)
+                    assertEquals(end, pcm.position())
+                    assertEquals(order, pcm.order())
+                    assertEquals(9000, pcm.limit())
+                    pcm.reset()
+                    assertEquals(1, pcm.position())
+                }
+            }
+        } finally {
+            PlaybackSpectrumSource.readers.decrementAndGet()
+            spectrum.close()
+        }
+    }
+
+    @Test
     fun switchingTracksAndExpiredPcmDiscardOldLevelsAndOnsets() {
         val source = PlaybackSpectrumSource
         source.selectTrack("old")

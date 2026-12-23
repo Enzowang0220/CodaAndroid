@@ -11,7 +11,7 @@
 
 <p align="center">
   <strong><a href="https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.7/Coda-Android-v0.1.7-14.apk">下载 0.1.7 正式版 APK（构建 14）</a></strong>
-  · <a href="https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.8-beta.1/Coda-Android-v0.1.8-beta.1-17.apk">试用 0.1.8 Beta 1（构建 17）</a>
+  · <a href="https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.8-beta.2/Coda-Android-v0.1.8-beta.2-19.apk">试用 0.1.8 Beta 2（构建 19）</a>
   · <a href="https://github.com/FeoEarth/CodaAndroid/releases">全部版本</a>
   · <a href="PRIVACY.md">隐私说明</a>
   · <a href="NOTICE.md">版权与许可</a>
@@ -35,23 +35,21 @@
 | --- | --- | --- | --- |
 | [0.1.7 正式版](https://github.com/FeoEarth/CodaAndroid/releases/tag/v0.1.7) | 14 | [源码 ZIP](https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.7/Coda-Android-v0.1.7-14-source.zip) | [SHA256SUMS](https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.7/SHA256SUMS) |
 | [0.1.8 Beta 1](https://github.com/FeoEarth/CodaAndroid/releases/tag/v0.1.8-beta.1) | 17 | [源码 ZIP](https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.8-beta.1/Coda-Android-v0.1.8-beta.1-17-source.zip) | [SHA256SUMS](https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.8-beta.1/SHA256SUMS) |
+| [0.1.8 Beta 2](https://github.com/FeoEarth/CodaAndroid/releases/tag/v0.1.8-beta.2) | 19 | [源码 ZIP](https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.8-beta.2/Coda-Android-v0.1.8-beta.2-19-source.zip) | [SHA256SUMS](https://github.com/FeoEarth/CodaAndroid/releases/download/v0.1.8-beta.2/SHA256SUMS) |
 
 将三个文件保存到同一目录。在 Linux 运行 `sha256sum -c SHA256SUMS`，在 macOS 运行 `shasum -a 256 -c SHA256SUMS`。在 Windows PowerShell 运行 `Get-FileHash -Path *.apk, *-source.zip -Algorithm SHA256`，将输出与校验文件比对。只下载 APK 时，可单独比对发布说明中的 SHA-256。校验不符时请勿安装。
 
 </details>
 
-## 0.1.8 Beta 1 的变化
+## 0.1.8 Beta 2 的变化
 
-- **桌面歌词**　在「设置 → 歌词」或播放页的更多菜单开启。允许在其他应用上层显示后，回到桌面即可看到当前歌词。可以拖动、居中、调整字号或锁定并允许触摸穿透。详见[使用说明](DEVICE-INTEGRATION.md#桌面歌词)和[隐私说明](PRIVACY.md)。
-- **横屏播放器**　在底栏播放器下半部左右拖动可预览时间，松手后跳转。底栏会避开系统手势区，上滑仍可展开播放页。
-- **Cover Flow**　手机横屏时，顶部标题、返回键与底部两组快捷入口按安全区对齐。拖动封面时直接跟随手指，松手后回弹。
-- **大屏与分屏**　窗口足够宽时，设置页左右两栏可分别滚动。平板歌词侧栏固定在右侧，可上下浏览歌词，当前句居中高亮。
-
-## 0.1.8 Beta 1 的变化
-
-- 平板宽屏采用顶部账号与设置按钮、底部三段式导航和播放器。歌单和专辑详情左侧显示封面和搜索框，右侧显示曲目。
-- 在支持的页面可切换封面流和普通视图。分屏缩窄时自动切换至紧凑布局，调整窗口后保留浏览位置。折叠屏在分隔铰链处避让。
-- 跨平台歌词匹配由插件的「歌词」权限独立控制。关闭「搜索」或「音频自动选源」后仍可匹配歌词。应用可能向插件发送歌名、歌手和别名。手动输入关键词仍需「搜索」权限。详见[歌词匹配](docs/lyrics-fusion.md)和[隐私说明](PRIVACY.md)。
+- **页面与控件**　卡片轻按、列表高亮、收藏和设置切换有了更清晰的反馈。横屏快捷栏按下即可预览，松手时按最终落点选中。纵向滑动底栏时不再误切页面。
+- **播放器**　保留原有展开与收起动画。切换歌词、评论、队列和收藏时，底部工具栏保持原位。迷你播放器和全屏播放器的缓冲提示同步，短暂缓冲时歌词控件保持隐藏状态。
+- **透明代理**　路由器使用透明代理时，HTTPS 请求可以经当前 Wi-Fi 或有线网络的默认网关连接。双栈答复中的本地 IPv6 地址不再干扰 IPv4 Fake-IP 校验。保留「自动」即可，无需开启本地网络权限。[网络说明](docs/plugin-network.md#vpn-与-fake-ip) · [#2](https://github.com/FeoEarth/CodaAndroid/issues/2)
+- **桌面小组件**　封面、播放键和背景会按屏幕密度绘制。新增黑胶唱片样式，长歌名会自动缩小。标准和大型布局可显示播放时间，大型布局还可显示专辑和总时长。已有小组件保留原来的设置，可在[小组件配置](DEVICE-INTEGRATION.md#桌面小组件)中打开新增项目。
+- **桌面歌词**　切歌、等待歌词、前奏和间奏时显示歌名，歌词就绪后在原处接续。在「设置 → 歌词」可预览并调整自适应字号，所选字号是上限。[查看使用说明](DEVICE-INTEGRATION.md#桌面歌词)
+- **听歌报告**　刷新期间保留当前报告和选中的图表时段。切换统计周期或设备时，等新数据就绪再更新，减少页面和封面的闪跳。
+- **播放与曲库**　优化长队列的恢复和拖动排序、跨平台搜索、下载列表浏览以及封面加载。
 
 ## 快速上手
 

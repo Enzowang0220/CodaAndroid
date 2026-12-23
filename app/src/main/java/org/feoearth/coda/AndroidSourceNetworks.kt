@@ -15,6 +15,7 @@ import android.net.RouteInfo
 import android.os.Build
 import androidx.core.content.ContextCompat
 import java.io.IOException
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -82,9 +83,14 @@ internal object AndroidSourceNetworks {
                 !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             val configured = cm.defaultProxy
             val proxy = endpoint(configured)
+            val gateway = if (configured == null && properties.httpProxy == null &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+                !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) defaultGateway(properties) else null
             val identity = SourceLinkId(network.networkHandle, vpn, proxy,
                 vpn && proxy != null && proxy == endpoint(properties.httpProxy),
-                config(properties.dnsServers, configured).let {
+                config(properties.dnsServers, configured, gateway).let {
                     if (Build.VERSION.SDK_INT >= 28) it.copy(privateDns = properties.isPrivateDnsActive,
                         privateServer = properties.privateDnsServerName) else it
                 })
@@ -113,7 +119,8 @@ internal object AndroidSourceNetworks {
                     ensureDefault()
                     return answers
                 }
-                override fun routes(address: InetAddress) = vpn && carries(properties, address)
+                override fun routes(address: InetAddress) = (vpn || id.viaGateway) &&
+                    carries(properties, address, viaGateway = id.viaGateway)
                 override fun bind(socket: Socket) {
                     try {
                         ensureDefault()
@@ -130,18 +137,31 @@ internal object AndroidSourceNetworks {
         } catch (_: RuntimeException) { null }
     }
 
-    /** Respect a more specific excluded route even when the tunnel advertises a default route. */
-    internal fun carries(properties: LinkProperties, address: InetAddress): Boolean {
+    /** Transparent routers advertise no Android VPN or proxy. Require an unambiguous IPv4 default
+     * gateway on this interface. An on-link destination must never become a gateway route. */
+    internal fun defaultGateway(properties: LinkProperties): InetAddress? {
+        val device = properties.interfaceName?.takeIf { it.isNotBlank() } ?: return null
+        val route = properties.routes.singleOrNull { it.isDefaultRoute && it.destination.address is Inet4Address }
+            ?: return null
+        if (route.`interface` != device || Build.VERSION.SDK_INT >= 33 && route.type != RouteInfo.RTN_UNICAST) return null
+        return route.gateway?.takeIf { it is Inet4Address && !it.isAnyLocalAddress && !it.isLoopbackAddress &&
+            !it.isMulticastAddress && !SourceAddresses.synthetic(it) }
+    }
+
+    /** VPNs may advertise split routes. A transparent gateway must use the default route itself. */
+    internal fun carries(properties: LinkProperties, address: InetAddress, viaGateway: Boolean = false): Boolean {
         val device = properties.interfaceName?.takeIf { it.isNotBlank() } ?: return false
         val matching = properties.routes.filter { it.matches(address) }
         val longest = matching.maxOfOrNull { it.destination.prefixLength } ?: return false
+        if (viaGateway && (longest != 0 || defaultGateway(properties) == null)) return false
         return matching.filter { it.destination.prefixLength == longest }.all {
             it.`interface` == device && (Build.VERSION.SDK_INT < 33 || it.type == RouteInfo.RTN_UNICAST)
         }
     }
 
-    internal fun config(dns: List<InetAddress>, proxy: ProxyInfo?) = SourceLinkConfig(
+    internal fun config(dns: List<InetAddress>, proxy: ProxyInfo?, gateway: InetAddress? = null) = SourceLinkConfig(
         dns.toList(), proxy?.host, proxy?.port, proxy?.exclusionList?.toList().orEmpty(), proxy?.pacFileUrl?.toString(),
+        gateway = gateway,
     )
 
     // A PAC result or proxy DNS name may change its destination after consent.

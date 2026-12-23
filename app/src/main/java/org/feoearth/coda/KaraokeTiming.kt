@@ -210,7 +210,10 @@ internal object KaraokeTiming {
                 wordFinish = glyph.finish
                 for (j in i + 1 until wordEnd) wordFinish = maxOf(wordFinish, clusters[j].finish)
             }
-            val word = i < wordEnd && wordEnd - wordStart > 1
+            // A truncated Latin word has no visible ending. Keep its individual notes
+            // instead of extending a group pulse far beyond the ellipsis.
+            val word = i < wordEnd && wordEnd - wordStart > 1 &&
+                !(visibleEnd < line.text.length && wordEnd == clusters.size)
             val toneStart = if (word) clusters[wordStart].onset else glyph.toneStart
             result.add(KaraokeGlyphTiming(
                 glyph.start - leading, glyph.end - leading, glyph.onset, glyph.finish, false,

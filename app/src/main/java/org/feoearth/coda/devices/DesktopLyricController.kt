@@ -34,6 +34,7 @@ internal class DesktopLyricController(
 ) : DefaultLifecycleObserver {
     private val handler = Handler(player().applicationLooper)
     private val tick = Runnable { display() }
+    private val endHandoff = Runnable { refresh(allowHandoff = false) }
     private val lifecycle get() = ProcessLifecycleOwner.get().lifecycle
     private val ops get() = app.getSystemService(AppOpsManager::class.java)
     private val permission = AppOpsManager.OnOpChangedListener { _, _ ->
@@ -50,6 +51,7 @@ internal class DesktopLyricController(
     private var quality: Job? = null
     private var loading: Job? = null
     private var resource: String? = null
+    private var title: DesktopLyricText? = null
     private var recording: LyricRecording? = null
     private var timeline: DesktopLyricTimeline? = null
     private var offset = 0L
@@ -63,7 +65,7 @@ internal class DesktopLyricController(
             val id = recording?.storageId
             when (key) {
                 "lyric-source:$id", "lyric-match:$id", "lyric-sidecar-folder", "lyric-local-online" -> {
-                    release()
+                    resetLyrics()
                     refresh()
                 }
                 "lyric-offset:$id" -> readOptions()
@@ -72,7 +74,7 @@ internal class DesktopLyricController(
                     readOptions()
                 }
                 DesktopLyrics.CENTER, DesktopLyrics.LOCK, DesktopLyrics.SIZE, DesktopLyrics.FONT,
-                DesktopLyrics.KARAOKE, DesktopLyrics.TRANSPARENCY -> window?.reconfigure()
+                DesktopLyrics.KARAOKE, DesktopLyrics.ADAPTIVE, DesktopLyrics.TRANSPARENCY -> window?.reconfigure()
             }
         }
     }
@@ -113,13 +115,14 @@ internal class DesktopLyricController(
 
     fun onEvents(events: Player.Events) {
         if (!enabled || !visible) return
-        if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
+        if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_MEDIA_METADATA_CHANGED,
+                Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
                 Player.EVENT_PLAYER_ERROR, Player.EVENT_TIMELINE_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
                 Player.EVENT_POSITION_DISCONTINUITY)) refresh()
         else if (events.contains(Player.EVENT_PLAYBACK_PARAMETERS_CHANGED)) display()
     }
 
-    private fun refresh() {
+    private fun refresh(allowHandoff: Boolean = true) {
         if (!enabled || lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
             !app.getSystemService(PowerManager::class.java).isInteractive ||
             app.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
@@ -129,24 +132,50 @@ internal class DesktopLyricController(
         visible = true
         val deck = player()
         val item = deck.currentMediaItem
-        val id = item?.playbackResourceId()
-        // A seek can briefly rebuffer without pausing. Freeze the current ink in place.
-        if (recording != null && id == resource && deck.rebuffering()) return display()
-        val track = if (deck.isPlaying && deck.playerError == null) item?.track() else null
-        val selected = if (track != null && id != null) LyricRecording.from(track, id, PlayerQuality.state.value) else null
-        if (selected == null) {
+        val track = item?.track()
+        val name = track?.title?.takeIf(String::isNotBlank)
+            ?: item?.mediaMetadata?.title?.toString()?.takeIf(String::isNotBlank)
+        val pending = deck.playWhenReady && deck.playerError == null &&
+            deck.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        // Replacing a queue can transiently leave an idle player or an empty timeline.
+        // Bound this grace period even if repeated player events arrive during the handoff.
+        if (allowHandoff && pending && window != null &&
+            (deck.playbackState == Player.STATE_IDLE || (name == null && deck.playbackState != Player.STATE_ENDED))) {
+            title?.let { previous ->
+                resetLyrics()
+                if (name == null) window?.show(previous)
+                title = null
+                resource = null
+                handler.postDelayed(endHandoff, 650L)
+            }
+            // A new title can arrive before buffering begins. Do not restart the deadline.
+            if (name != null) window?.show(DesktopLyricText(name, null, null))
+            return
+        }
+        handler.removeCallbacks(endHandoff)
+        if (name == null || deck.playerError != null || (!deck.isPlaying && !(pending && deck.rebuffering()))) {
             release()
             return
         }
-        if (recording == selected && resource == id) {
-            display()
-            return
+
+        // Queue metadata is available before the resolved recording. Keep observing quality
+        // even if the resolver has not reported an origin yet.
+        if (quality == null) quality = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            PlayerQuality.state.drop(1).collect { refresh() }
         }
-        release()
-        recording = selected
+        val id = item?.playbackResourceId()
+        val selected = if (track != null && id != null) LyricRecording.from(track, id, PlayerQuality.state.value) else null
+        val changed = resource != id || recording != selected || title?.original != name
+        if (!changed) return display()
+        resetLyrics()
         resource = id
+        recording = selected
+        val heading = DesktopLyricText(name, null, null)
+        title = heading
+        val overlay = window ?: DesktopLyricWindow(app, prefs).also { window = it }
+        overlay.show(heading)
+        if (selected == null || !visible) return
         readOptions()
-        quality = scope.launch { PlayerQuality.state.drop(1).collect { refresh() } }
         loading = scope.launch {
             source.documents(selected).collectLatest { document ->
                 val prepared = withContext(Dispatchers.Default) {
@@ -173,36 +202,39 @@ internal class DesktopLyricController(
     private fun display() {
         handler.removeCallbacks(tick)
         val deck = player()
-        if (!visible || deck.currentMediaItem?.playbackResourceId() != resource) {
-            window?.hide()
-            return
-        }
+        if (!visible || title == null) return
+        if (deck.currentMediaItem?.playbackResourceId() != resource) return refresh()
         // Timers, lyric source updates and speed changes can arrive between player events.
         if (!deck.isPlaying) {
-            if (deck.rebuffering()) window?.freeze() else window?.hide()
+            if (deck.rebuffering()) window?.freeze() else refresh()
             return
         }
         val position = deck.contentPosition
         val sampledAt = System.nanoTime()
         val speed = deck.playbackParameters.speed
         val frame = timeline?.frame(position, offset, speed, translation, romanization)
-        if (frame?.text == null) window?.hide() else {
-            val overlay = window ?: DesktopLyricWindow(app, prefs).also { window = it }
-            overlay.show(frame.text, LyricPlaybackClock(rate = speed.toDouble(),
-                anchor = (position + offset) / 1000.0, sampledAt = sampledAt))
-        }
+        val line = frame?.text
+        if (line == null) title?.let { window?.show(it) }
+        else window?.show(line, LyricPlaybackClock(rate = speed.toDouble(),
+            anchor = (position + offset) / 1000.0, sampledAt = sampledAt))
         if (visible) frame?.delayMs?.let { handler.postDelayed(tick, it) }
     }
 
-    private fun release() {
+    private fun resetLyrics() {
         handler.removeCallbacks(tick)
         loading?.cancel()
         loading = null
+        recording = null
+        timeline = null
+    }
+
+    private fun release() {
+        handler.removeCallbacks(endHandoff)
+        resetLyrics()
         quality?.cancel()
         quality = null
         resource = null
-        recording = null
-        timeline = null
+        title = null
         window?.close()
         window = null
     }

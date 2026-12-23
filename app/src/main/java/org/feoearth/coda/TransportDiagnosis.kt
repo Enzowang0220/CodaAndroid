@@ -11,7 +11,8 @@ import javax.net.ssl.*
 internal enum class TransportPath(@param:StringRes val label: Int, val logName: String) {
     Direct(R.string.diag_path_direct, "直连"), Proxy(R.string.diag_path_proxy, "系统代理"),
     Vpn(R.string.diag_path_vpn, "VPN"), VpnProxy(R.string.diag_path_vpnproxy, "VPN 系统代理"),
-    FakeProxy(R.string.diag_path_fakeproxy, "可信代理 Fake-IP"), FakeVpn(R.string.diag_path_fakevpn, "VPN Fake-IP")
+    FakeProxy(R.string.diag_path_fakeproxy, "可信代理 Fake-IP"), FakeVpn(R.string.diag_path_fakevpn, "VPN Fake-IP"),
+    FakeGateway(R.string.diag_path_fakegateway, "网关 Fake-IP")
 }
 
 internal enum class TransportFault(val issue: NetworkIssue, @param:StringRes val label: Int) {

@@ -130,6 +130,7 @@ internal object CacheCoordinator {
     fun clearImageCache(context: Context): Boolean = try {
         CodaLogger.event(LogModule.CACHE, "image.clear")
         val loader = context.imageLoader
+        FluidTexture.trimMemory(hidden = false)
         loader.memoryCache?.clear()
         loader.diskCache?.clear()
         MotionCovers.clear(context)

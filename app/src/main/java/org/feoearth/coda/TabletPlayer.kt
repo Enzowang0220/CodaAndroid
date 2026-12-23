@@ -63,7 +63,9 @@ internal fun TabletPlaybackPanel(model: CodaModel, panels: TabletPanels, modifie
             else -> fadeIn(tween(150)) togetherWith fadeOut(tween(110))
         }.using(null)
     }, label = "Tablet playback panel") { destination ->
-        if (destination != null) PlaybackPanelContent(model, panels, destination)
+        if (destination != null) Box(if (destination == page) Modifier else Modifier.inactivePage()) {
+            PlaybackPanelContent(model, panels, destination)
+        }
     }
 }
 
@@ -171,12 +173,7 @@ private fun TabletTransport(model: CodaModel, metrics: TabletPlayerMetrics, enab
         }
         DockTransport(model, enabled, 32.dp, 17.dp, playSize = if (metrics.split) 21.dp else 19.dp)
         if (metrics.fullTransport) {
-            Box(contentAlignment = Alignment.Center) {
-                PlayerButton(PlayerIcons.Repeat, "循环模式", Modifier.size(32.dp, 36.dp),
-                    selected = model.repeatMode != Player.REPEAT_MODE_OFF && !fm, tint = tint,
-                    enabled = enabled && !fm, glyph = 13.5.dp, onClick = model::cycleRepeat)
-                if (model.repeatMode == Player.REPEAT_MODE_ONE) Text("1", fontSize = 7.sp)
-            }
+            RepeatButton(model, Modifier.size(32.dp, 36.dp), enabled && !fm, 13.5.dp, compact = true)
         }
     }
 }
@@ -261,8 +258,10 @@ private fun TabletTrackSummary(
                     Box(Modifier.size(18.dp).semantics {
                         contentDescription = "收藏"
                         stateDescription = favoriteDescription(liked, track.libraryProvider == null)
-                    }.clickable { showFavorite = true }, contentAlignment = Alignment.Center) {
-                        FavoriteGlyph(liked, if (liked == true) Color(0xFFF5BF24) else ink.copy(alpha = .6f), Modifier.size(13.dp))
+                    }.clickable(null, pressIndication(PressFeedback.Action)) { showFavorite = true }, contentAlignment = Alignment.Center) {
+                        key(track.id) {
+                            FavoriteGlyph(liked, if (liked == true) Color(0xFFF5BF24) else ink.copy(alpha = .6f), Modifier.size(13.dp))
+                        }
                     }
                     if (showFavorite) FavoriteSheet(model, track) { showFavorite = false }
                 }

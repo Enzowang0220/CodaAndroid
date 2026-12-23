@@ -1,4 +1,5 @@
 <resources>
+    <string name="lr_clear_failed">听歌记录清除失败，请稍后重试</string>
     <string name="lr_clear_title">清除全部听歌记录？</string>
     <string name="lr_clear_detail">此操作会清除本机听歌记录及其他设备的导入副本，无法撤销。其他设备的记录可能在下次同步时重新导入。最近播放列表不受影响。</string>
     <string name="lr_clear">清除</string>

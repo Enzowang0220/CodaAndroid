@@ -697,7 +697,8 @@ private fun LibrarySectionTitle(
     ) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
-                Modifier.weight(1f, fill = false).clickable(role = Role.Button, onClick = onOpen),
+                Modifier.weight(1f, fill = false).clickable(null, pressIndication(PressFeedback.Header),
+                    role = Role.Button, onClick = onOpen),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {

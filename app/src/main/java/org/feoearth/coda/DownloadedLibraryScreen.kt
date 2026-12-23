@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -177,11 +179,16 @@ private fun DownloadCollectionLabel(group: DownloadLibraryCollection) {
 private fun DownloadCollectionCover(group: DownloadLibraryCollection, category: DownloadCategory, modifier: Modifier) {
     val context = LocalContext.current
     val shape = if (category == DownloadCategory.Artists) CircleShape else ContinuousArtworkShape(12.dp)
-    val local by produceState<List<Track>>(emptyList(), group.coverTracks) {
-        value = withContext(Dispatchers.IO) {
-            val metadata = OfflineMetadataStore.obtain(context)
-            group.coverTracks.mapNotNull { track -> metadata.artworkFile(track.artwork)?.let { track.copy(artwork = it.toURI().toString()) } }
-        }
+    val local = if (category == DownloadCategory.Platforms) emptyList() else key(group.coverTracks, category) {
+        produceState<List<Track>>(emptyList()) {
+            value = withContext(Dispatchers.IO) {
+                val metadata = OfflineMetadataStore.obtain(context)
+                val limit = if (category == DownloadCategory.Playlists) 4 else 1
+                group.coverTracks.asSequence().mapNotNull { track ->
+                    metadata.artworkFile(track.artwork)?.let { track.copy(artwork = it.toURI().toString()) }
+                }.take(limit).toList()
+            }
+        }.value
     }
     Box(modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .6f)), contentAlignment = Alignment.Center) {
         when {
@@ -196,6 +203,29 @@ private fun DownloadCollectionCover(group: DownloadLibraryCollection, category: 
             else -> Icon(category.icon, null, Modifier.fillMaxSize(.38f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+internal class DownloadRows(val records: List<OfflineAudioRecord>, val query: String, val sort: DownloadSort)
+
+/** Keep the displayed rows stable while typing. A source change (including
+ * account changes) must drop the old snapshot immediately. Sorting is stable,
+ * so filtering a sorted snapshot preserves the same order as sorting each hit list. */
+@Composable
+internal fun rememberDownloadRows(records: List<OfflineAudioRecord>, query: String, sort: DownloadSort): DownloadRows? {
+    val original = remember(records) { DownloadRows(records, "", DownloadSort.Original) }
+    var displayed by remember(records) { mutableStateOf<DownloadRows?>(null) }
+    val currentQuery by rememberUpdatedState(query)
+    LaunchedEffect(records, sort) {
+        val ordered = if (sort == DownloadSort.Original) records else withContext(Dispatchers.Default) { sort.tracks(records) }
+        val index = DownloadSearchIndex(ordered)
+        snapshotFlow { currentQuery }.collectLatest { filter ->
+            val rows = if (filter.isBlank()) ordered else withContext(Dispatchers.Default) {
+                index.filter(filter) { ensureActive() }
+            }
+            displayed = DownloadRows(rows, filter, sort)
+        }
+    }
+    return if (sort == DownloadSort.Original && query.isEmpty()) original else displayed
 }
 
 @Composable
@@ -222,23 +252,27 @@ private fun DownloadSongList(model: CodaModel, category: DownloadCategory, recor
     var removeCollection by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var quality by remember { mutableStateOf<OfflineAudioRecord?>(null) }
-    val visible = remember(records, query, sort) { sort.tracks(records, query) }
+    val result = rememberDownloadRows(records, query, sort)
+    val visible = result?.records.orEmpty()
+    val pending = result == null || result.query != query || result.sort != sort
     LocalCoverFlowSongs.current?.PublishDownloads(visible)
-    val visibleKeys = remember(visible) { visible.mapTo(mutableSetOf()) { it.downloadKey } }
-    val selection = selected.intersect(visibleKeys)
+    val visibleKeys = if (selecting) remember(result) { visible.mapTo(mutableSetOf()) { it.downloadKey } } else emptySet()
+    val selection = remember(selected, visibleKeys) {
+        if (selected.isEmpty()) emptySet() else selected.intersect(visibleKeys)
+    }
     val bytes = remember(records) { records.sumOf { it.meta.bytes } }
     val summary = "${records.size} 首 · ${Formatter.formatShortFileSize(context, bytes)}"
     val deleteLabel = if (saved == null) "从设备移除下载" else "从此集合移除下载"
-    LaunchedEffect(visibleKeys) { selected = selection }
     if (selecting) {
+        LaunchedEffect(visibleKeys) { selected = selection }
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.Center) {
             Text("已选择 ${selection.size} 首", Modifier.align(Alignment.CenterVertically).padding(end = 6.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-            val all = visibleKeys.isNotEmpty() && visibleKeys == selection
-            TextButton(enabled = visibleKeys.isNotEmpty() && !removing,
+            val all = visibleKeys.isNotEmpty() && visibleKeys.size == selection.size
+            TextButton(enabled = !pending && visibleKeys.isNotEmpty() && !removing,
                 onClick = { selected = if (all) emptySet() else visibleKeys }) { Text(if (all) "取消全选" else "全选") }
-            TextButton(enabled = selection.isNotEmpty() && !removing, onClick = { remove = selection },
+            TextButton(enabled = !pending && selection.isNotEmpty() && !removing, onClick = { remove = selection },
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("移除") }
             TextButton(enabled = !removing, onClick = { selecting = false; selected = emptySet() }) { Text("完成") }
         }
@@ -249,7 +283,7 @@ private fun DownloadSongList(model: CodaModel, category: DownloadCategory, recor
     }
     val buttons: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            DetailPrimaryButton("播放全部", PlayerIcons.Play, Modifier.weight(1f), enabled = visible.isNotEmpty()) {
+            DetailPrimaryButton("播放全部", PlayerIcons.Play, Modifier.weight(1f), enabled = !pending && visible.isNotEmpty()) {
                 focus.clearFocus()
                 model.playDownloads(visible, 0)
             }
@@ -268,7 +302,7 @@ private fun DownloadSongList(model: CodaModel, category: DownloadCategory, recor
                 DetailIconButton(PlayerIcons.More, "管理下载", enabled = tools != null || records.isNotEmpty()) { actions.open() }
                 CodaMenu(actions, "管理下载", width = 196.dp) {
                     tools?.invoke()
-                    CodaMenuItem("选择歌曲", icon = Icons.Default.Check, enabled = visible.isNotEmpty()) {
+                    CodaMenuItem("选择歌曲", icon = Icons.Default.Check, enabled = !pending && visible.isNotEmpty()) {
                         actions.dismiss()
                         selecting = true
                     }
@@ -304,7 +338,7 @@ private fun DownloadSongList(model: CodaModel, category: DownloadCategory, recor
                 item(key = "search") { search() }
                 if (!selecting) item(key = "actions") { buttons() }
             }
-            if (visible.isEmpty()) item(key = "empty", contentType = "empty") {
+            if (!pending && visible.isEmpty()) item(key = "empty", contentType = "empty") {
                 MutedText(if (query.isBlank()) "还没有下载歌曲" else "没有匹配的歌曲")
             }
             collectionRows(visible.size, width, wide, { index ->
@@ -312,7 +346,8 @@ private fun DownloadSongList(model: CodaModel, category: DownloadCategory, recor
                 DownloadTaskRecord.taskId(record.scope, record.trackId)
             }, "downloaded-track") { index ->
                 val record = visible[index]
-                DownloadedTrackRow(record, model.current?.id == record.trackId, selecting, record.downloadKey in selection,
+                val active by remember(model, record.trackId) { derivedStateOf { model.current?.id == record.trackId } }
+                DownloadedTrackRow(record, active, selecting, selecting && record.downloadKey in selection,
                     onToggleSelect = { selected = if (record.downloadKey in selection) selected - record.downloadKey else selected + record.downloadKey },
                     onPlay = { model.playDownloads(visible, index) }, onChangeQuality = { quality = record },
                     onPlayNext = { model.queueControls.insert(record.track, PlaybackIntent.Download, next = true, offlineScope = record.scope) },

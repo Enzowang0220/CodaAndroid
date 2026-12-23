@@ -27,6 +27,7 @@ internal fun SettingsGear(
     tint: Color = MaterialTheme.colorScheme.onBackground,
 ) {
     Box(modifier.size(48.dp).clip(CircleShape).combinedClickable(
+        interactionSource = null, indication = pressIndication(PressFeedback.Action, tint),
         role = Role.Button,
         onLongClickLabel = stringResource(R.string.nav_diagnostics),
         onLongClick = { open(SettingsPage.Diagnostics) },

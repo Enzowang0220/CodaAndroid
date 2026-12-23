@@ -243,20 +243,6 @@ internal fun DownloadedTrackRow(
     val colors = MaterialTheme.colorScheme
     val menu = rememberCodaMenuState()
     val track = record.track
-    val store = remember(context) { OfflineMetadataStore.obtain(context) }
-    val offlineArt by produceState(
-        initialValue = remember(store, track.artwork) { store.peekIndexedArtworkFile(track.artwork) },
-        key1 = store,
-        key2 = track.artwork,
-    ) {
-        if (!store.isArtworkIndexReady || value != null) {
-            val resolved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { store.artworkFile(track.artwork) }
-            if (value != resolved) value = resolved
-        }
-    }
-    val displayTrack = remember(track, offlineArt) {
-        track.copy(artwork = offlineArt?.toURI()?.toString())
-    }
     val specLine = remember(record) {
         listOfNotNull(
             record.meta.quality.label,
@@ -280,7 +266,7 @@ internal fun DownloadedTrackRow(
         if (selecting) {
             CodaCheck(checked = selected)
         }
-        Artwork(displayTrack, Modifier.size(48.dp), radius = 8.dp, pixels = 128)
+        Artwork(track, Modifier.size(48.dp), radius = 8.dp, pixels = 128, offlineOnly = true)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 track.title,

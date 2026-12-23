@@ -78,4 +78,30 @@ class DesktopLyricLayoutTest {
             block.image(.25)
         }
     }
+
+    @Test fun adaptiveFitsOnlyOverflowingRowsWithoutResizingTheWindowOrPersistingASmallerSize() {
+        val style = DesktopLyricStyle(size = 42)
+        val fixed = layout(style.copy(adaptive = false))
+        val adaptive = layout(style)
+        val short = DesktopLyricText("Hi", null, null)
+        val long = DesktopLyricText("The summer wind is singing in the trees", "a reading across the sky", "a translation across the sky")
+        val clipped = fixed.prepare(long)
+        val fit = adaptive.prepare(long)
+        assertEquals(fixed.width, adaptive.width)
+        assertEquals(fixed.height, adaptive.height)
+        assertEquals(42f, clipped.main.pixels, .1f)
+        fun overflows(row: DesktopLyricLayout.Paragraph) = with(row.layout) {
+            hasVisualOverflow || (0 until lineCount).any { isLineEllipsized(it) || getLineRight(it) - getLineLeft(it) > size.width + .5f }
+        }
+        assertTrue(overflows(clipped.main))
+        assertTrue(fit.main.pixels in 12f..41.99f)
+        assertTrue(fit.main.layout.lineCount <= 2)
+        for (row in listOf(fit.main, requireNotNull(fit.top), requireNotNull(fit.bottom))) {
+            assertFalse(overflows(row))
+        }
+        assertEquals(42f, adaptive.prepare(short).main.pixels, .1f)
+        val crowded = adaptive.prepare(DesktopLyricText("歌".repeat(300), null, null))
+        assertEquals(12f, crowded.main.pixels, .1f)
+        assertTrue(crowded.boxWidth <= adaptive.width && crowded.boxHeight <= adaptive.height)
+    }
 }

@@ -42,6 +42,95 @@ class SourceRoutesTest {
         override fun bind(socket: Socket) { binds++; duringBind() }
     }
 
+    @Test fun dualStackFakeIpUsesOnlyTheConfirmedIpv4Mapping() {
+        val companion = InetAddress.getByName("fc00::12")
+        system = listOf(companion, fake)
+        link.answers = listOf(fake, companion)
+        val target = InetSocketAddress(dns.lookup(host).single(), 443)
+        assertEquals(host, target.hostString)
+        assertEquals(fake, target.address)
+        Socket().use { routes.bind(it, "https", target, Proxy.NO_PROXY) }
+        assertEquals(1, link.binds)
+        assertThrows(PluginDnsBlocked::class.java) { plain.lookup(host) }
+        system = listOf(companion)
+        assertThrows(PluginDnsBlocked::class.java) { dns.lookup(host) }
+        system = listOf(companion, fake, real)
+        assertEquals(listOf(real), dns.lookup(host))
+        system = listOf(InetAddress.getByName("::"), fake)
+        assertEquals(listOf(fake), dns.lookup(host))
+        link.answers = listOf(companion)
+        assertThrows(PluginDnsBlocked::class.java) { dns.lookup(host) }
+        Socket().use { socket ->
+            assertThrows(PluginDnsBlocked::class.java) { routes.bind(socket, "https", target, Proxy.NO_PROXY) }
+        }
+        assertEquals(1, link.binds)
+    }
+
+    @Test fun pluginInstallDistinguishesAddressPolicyFromAResolverFailure() {
+        val refused = PluginDnsBlocked(true, "Fake-IP 兼容已关闭")
+        assertEquals(refused.reason, intakeProblem(refused))
+        assertEquals(PluginDnsBlocked(false).reason, intakeProblem(PluginDnsBlocked(false)))
+        assertFalse(intakeProblem(java.net.UnknownHostException("hidden.example")).contains("hidden"))
+    }
+
+    private fun gateway(ip: String = "192.168.1.1") = SourceLinkConfig(
+        emptyList(), null, null, emptyList(), null, gateway = InetAddress.getByName(ip))
+
+    @Test fun gatewayWithoutDeviceVpnUsesOnlyTheBoundHttpsRouteAndRetiresOnGatewayChange() {
+        val config = gateway()
+        link.id = SourceLinkId(10, false, null, false, config)
+        routes.refresh()
+        val companion = InetAddress.getByName("fd00::1234")
+        system = listOf(companion, fake)
+        link.answers = listOf(fake, companion)
+        val target = InetSocketAddress(dns.lookup(host).single(), 443)
+        assertEquals(fake, target.address)
+        assertFalse(NetworkSettings.current.local)
+        Socket().use { socket ->
+            routes.bind(socket, "https", target, Proxy.NO_PROXY)
+            assertEquals(1, link.binds)
+            routes.refresh()
+            assertFalse(socket.isClosed)
+            link.id = link.id.copy(config = gateway("192.168.1.2"))
+            routes.refresh()
+            assertTrue(socket.isClosed)
+        }
+        val trace = PluginRequestTrace("demo", "fetch")
+        trace.routeSelected(target, viaProxy = false, vpn = false)
+        assertEquals(TransportPath.FakeGateway, trace.path)
+        assertFalse(config.toString().contains("192.168"))
+    }
+
+    @Test fun gatewayDoesNotAuthorizeLanCleartextDelegationOrChangedAnswers() {
+        val config = gateway()
+        link.id = SourceLinkId(11, false, null, false, config)
+        val target = InetSocketAddress(dns.lookup(host).single(), 443)
+        assertThrows(PluginDnsBlocked::class.java) { plain.lookup(host) }
+        assertThrows(PluginDnsBlocked::class.java) { dns.lookup("198.18.1.34") }
+        Socket().use { socket ->
+            fun refused() = assertThrows(PluginDnsBlocked::class.java) { routes.bind(socket, "https", target, Proxy.NO_PROXY) }
+            assertThrows(PluginDnsBlocked::class.java) { routes.bind(socket, "http", target, Proxy.NO_PROXY) }
+            assertThrows(PluginDnsBlocked::class.java) { routes.bind(socket, "https", target, Proxy(Proxy.Type.HTTP, endpoint)) }
+            for (value in listOf(local, InetAddress.getLoopbackAddress(), InetAddress.getByName("fe80::1"))) {
+                link.answers = listOf(fake, value)
+                assertThrows(PluginDnsBlocked::class.java) { dns.lookup(host) }
+                refused()
+            }
+            link.answers = listOf(InetAddress.getByName("198.18.1.42"))
+            refused()
+            link.answers = listOf(fake)
+            link.covered = false
+            refused()
+            link.covered = true
+            for (changed in listOf(null, config.copy(port = -1, pac = "https://proxy.example.org/"))) {
+                link.id = link.id.copy(config = changed)
+                assertThrows(PluginDnsBlocked::class.java) { dns.lookup(host) }
+                refused()
+            }
+        }
+        assertEquals(0, link.binds)
+    }
+
     @Test fun realAnswersWinAndStaleFakeIpCanRecoverOnTheSameNetwork() {
         system = listOf(real, fake)
         assertEquals(listOf(real), dns.lookup(host))

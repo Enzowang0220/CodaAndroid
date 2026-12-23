@@ -8,13 +8,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -68,10 +63,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
@@ -350,6 +343,7 @@ fun CodaScreen(
         },
         LocalCodaToasts provides snackbar,
         LocalDesktopLyrics provides rememberDesktopLyrics(),
+        LocalPlaybackLoading provides rememberLoadingMotion { model.buffering },
         LocalCoverFlowFocusStore provides coverFlowFocus,
     ) {
         val hinge = rememberSeparatingHinge()
@@ -560,20 +554,13 @@ fun CodaScreen(
                                     routeTransition.AnimatedContent(Modifier.fillMaxSize(), transitionSpec = {
                                         if (!selected || suppressUnderlyingSlide || reducedPlayerMotion) {
                                             EnterTransition.None togetherWith ExitTransition.None
-                                        } else if (targetState.depth == initialState.depth) {
-                                            // Replacing a platform, collection or search at the same depth is not a pop.
-                                            (fadeIn(tween(180)) togetherWith fadeOut(tween(140))).using(null)
-                                        } else if (targetState.depth > initialState.depth) {
-                                            slideInHorizontally(tween(285)) { it * direction } togetherWith
-                                                slideOutHorizontally(tween(285)) { -it * direction / 4 }
-                                        } else {
-                                            (slideInHorizontally(tween(265)) { -it * direction / 4 } togetherWith
-                                                slideOutHorizontally(tween(265)) { it * direction }).apply { targetContentZIndex = -1f }
-                                        }
+                                        } else pageTransition(direction,
+                                            forward = targetState.depth > initialState.depth,
+                                            replace = targetState.depth == initialState.depth)
                                     }, contentKey = { it.collectionStateKey ?: it.pageStateKey }) { destination ->
                                         val entry = destination.collection
                                         val current = selected && destination == route && !coverFlowVisible
-                                        val semanticVisibility = if (current) Modifier else Modifier.clearAndSetSemantics {}
+                                        val semanticVisibility = if (current) Modifier else Modifier.inactivePage()
                                         CompositionLocalProvider(LocalCoverFlowSongs provides songSource.takeIf { destination == route }) {
                                             if (entry != null) {
                                                 val section = destination.visibleArtistSection
@@ -792,13 +779,13 @@ internal fun RetainedPhoneTabs(
     val visited = remember { mutableSetOf<PhoneTab>() }
     val tabs = remember(selected) { (visited + selected).toList() }
     SideEffect { visited.add(selected) }
-    val sliding = slide && settings == null
+    val sliding = slide && settings == null && !LocalReducedMotion.current
     var movement by remember(sliding) { mutableStateOf(PhoneTabSlide(selected)) }
     LaunchedEffect(selected, sliding) {
         if (sliding && movement.target != selected) {
             val move = movement.toward(selected)
             movement = move
-            move.position.animateTo(move.destination, tween(380, easing = CubicBezierEasing(.32f, .72f, 0f, 1f)))
+            move.position.animateTo(move.destination, tween(380, easing = PageSlideEasing))
             movement = PhoneTabSlide(selected)
         }
     }
@@ -810,7 +797,7 @@ internal fun RetainedPhoneTabs(
                 key(tab) {
                     val visible = tab == selected && settings == null
                     CompositionLocalProvider(LocalPhoneTabVisible provides visible, LocalGlassMetricsVisible provides (visible && measureGlass)) {
-                        val semantics = if (visible) Modifier else Modifier.clearAndSetSemantics {}
+                        val semantics = if (visible) Modifier else Modifier.inactivePage()
                         Box(Modifier.fillMaxSize().then(semantics)) {
                             content(tab, visible || sliding && tab in current.pages)
                         }
@@ -974,16 +961,13 @@ internal fun TrackRow(
     val tabVisible = LocalPhoneTabVisible.current
     val actions = rememberCodaMenuState(track.id)
     val colors = MaterialTheme.colorScheme
-    val rowStyle = if (homeStyle) {
-        Modifier.combinedClickable(onClick = play, onLongClickLabel = stringResource(R.string.nav_track_actions), onLongClick = { actions.open() })
-            .height(homeTrackHeight()).padding(horizontal = 12.dp)
-    } else if (libraryStyle) {
-        Modifier.combinedClickable(onClick = play, onLongClickLabel = stringResource(R.string.nav_track_actions), onLongClick = { actions.open() })
-            .heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 8.dp)
-    } else {
-        Modifier.clip(RoundedCornerShape(14.dp)).background(if (selected) colors.surfaceVariant else Color.Transparent)
-            .combinedClickable(onClick = play, onLongClickLabel = stringResource(R.string.nav_track_actions), onLongClick = { actions.open() })
-            .padding(vertical = 7.dp)
+    val tap = Modifier.combinedClickable(null, pressIndication(PressFeedback.Row, colors.onSurface),
+        onClick = play, onLongClickLabel = stringResource(R.string.nav_track_actions), onLongClick = { actions.open() })
+    val rowStyle = when {
+        homeStyle -> tap.height(homeTrackHeight()).padding(horizontal = 12.dp)
+        libraryStyle -> tap.heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 8.dp)
+        else -> Modifier.clip(RoundedCornerShape(14.dp)).background(if (selected) colors.surfaceVariant else Color.Transparent)
+            .then(tap).padding(vertical = 7.dp)
     }
     val menu: @Composable () -> Unit = {
         TrackActionsMenu(actions, tabVisible, model, track, play, playbackIntent, searchVersions, localOptions, remove, removeLabel)
@@ -1063,6 +1047,8 @@ internal fun Artwork(
     circular: Boolean = false,
     continuous: Boolean = false,
     imageRequest: ImageRequest? = null,
+    offlineOnly: Boolean = false,
+    fixedSize: Boolean = false,
     placeholder: @Composable () -> Unit = {
         Icon(if (circular) Icons.Default.Person else PlayerIcons.Note, null, Modifier.fillMaxSize(.38f),
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .38f))
@@ -1080,21 +1066,14 @@ internal fun Artwork(
         contentAlignment = Alignment.Center,
     ) {
         placeholder()
-        if (track.artwork != null) {
+        val data = imageRequest ?: track.artwork?.let { rememberArtworkData(it, pixels, offlineOnly) }
+        if (data != null) {
             val context = LocalContext.current
-            val store = remember(context) { OfflineMetadataStore.obtain(context) }
-            val offlineArt by produceState(
-                initialValue = remember(store, track.artwork) { store.peekIndexedArtworkFile(track.artwork) },
-                key1 = store,
-                key2 = track.artwork,
-            ) {
-                if (!store.isArtworkIndexReady || value != null) {
-                    val resolved = withContext(Dispatchers.IO) { store.artworkFile(track.artwork) }
-                    if (value != resolved) value = resolved
-                }
-            }
+            val model = if (fixedSize) remember(context, data, pixels) {
+                ImageRequest.Builder(context).data(data).size(pixels).build()
+            } else data
             AsyncImage(
-                model = imageRequest ?: offlineArt ?: remember(track.artwork, pixels) { coverUrl(track.artwork, pixels) },
+                model = model,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
@@ -1103,16 +1082,16 @@ internal fun Artwork(
     }
 }
 
-private val coverUrlCache = FastLruCache<String, String>(512)
+private val coverUrlCache = FastLruCache<String, String>(512, clearOnLowMemory = true)
 
 internal fun coverUrl(url: String, pixels: Int): String {
     if (!url.contains(".music.126.net", ignoreCase = true)) return url
-    val cacheKey = "$pixels|$url"
-    coverUrlCache[cacheKey]?.let { return it }
+    val cacheKey = if (url.length <= 1024) "$pixels|$url" else null
+    if (cacheKey != null) coverUrlCache[cacheKey]?.let { return it }
     val parsed = url.toHttpUrlOrNull() ?: return url
     if (!parsed.host.endsWith(".music.126.net")) return url
     return parsed.newBuilder().scheme("https").setQueryParameter("param", "${pixels}y${pixels}").build().toString()
-        .also { coverUrlCache[cacheKey] = it }
+        .also { if (cacheKey != null) coverUrlCache[cacheKey] = it }
 }
 
 private val shortTimeCache = Array(600) { s ->

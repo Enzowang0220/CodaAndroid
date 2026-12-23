@@ -1,8 +1,10 @@
 <resources>
     <string name="desktop_lyrics">桌面歌词</string>
-    <string name="desktop_lyrics_hint">离开 Coda 后，在其他应用上方显示同步歌词。首次开启需允许“显示在其他应用的上层”。在系统列表中选择 Coda 并开启权限。</string>
+    <string name="desktop_lyrics_hint">离开 Coda 后，在其他应用上方显示同步歌词，没有歌词时显示歌名。首次开启需允许“显示在其他应用的上层”。在系统列表中选择 Coda 并开启权限。</string>
     <string name="desktop_lyrics_controls">拖动歌词移动位置，靠近屏幕中线时自动吸附。长按歌词可关闭。锁定后请在此处解锁。</string>
     <string name="desktop_lyrics_size">歌词字号</string>
+    <string name="desktop_lyrics_adaptive">自适应字号</string>
+    <string name="desktop_lyrics_adaptive_hint">以所选字号为上限，长句和歌名放不下时自动缩小。</string>
     <string name="desktop_lyrics_font">字体样式</string>
     <string name="desktop_lyrics_regular">常规</string>
     <string name="desktop_lyrics_bold">粗体</string>
@@ -12,7 +14,7 @@
     <string name="desktop_lyrics_clear">100% · 无背景</string>
     <string name="desktop_lyrics_karaoke">逐字高亮</string>
     <string name="desktop_lyrics_fallback">有逐字时间时跟随演唱高亮，其他歌词按句显示。</string>
-    <string name="desktop_lyrics_preview">听见风的声音</string>
+    <string name="desktop_lyrics_preview">听见风穿过夏日山谷的声音</string>
     <string name="desktop_lyrics_center">始终水平居中</string>
     <string name="desktop_lyrics_lock">锁定并允许触摸穿透</string>
     <string name="desktop_lyrics_denied">未获得悬浮窗权限，桌面歌词已关闭</string>

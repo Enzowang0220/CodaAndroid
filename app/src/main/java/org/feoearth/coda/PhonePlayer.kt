@@ -3,17 +3,12 @@ package org.feoearth.coda
 
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -29,15 +24,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -46,7 +37,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.zIndex
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -168,16 +158,7 @@ internal fun DockTrackSummary(
 
 @Composable
 internal fun DockTransport(model: CodaModel, enabled: Boolean, buttonSize: Dp = 42.dp, iconSize: Dp = 23.dp, playSize: Dp = iconSize) {
-    val tint = LocalContentColor.current.copy(alpha = if (enabled) 1f else .65f)
-    DockControl(PlayerElement.Previous, PlayerIcons.Previous, stringResource(R.string.media_previous), enabled && !model.personalFmPlaying, buttonSize, iconSize, model::previous)
-    val interaction = remember { MutableInteractionSource() }
-    IconButton(onClick = model::togglePlay, enabled = enabled, modifier = Modifier.size(buttonSize).playerElement(PlayerElement.Playback), interactionSource = interaction) {
-        if (enabled && model.buffering) {
-            val pause = stringResource(R.string.media_pause)
-            CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = pause }, color = tint, strokeWidth = 2.dp)
-        } else Box(Modifier.dockPressFeedback(interaction)) { PlaybackGlyph(enabled && model.playbackRequested, playSize, tint) }
-    }
-    DockControl(PlayerElement.Next, PlayerIcons.Next, stringResource(R.string.media_next), enabled, buttonSize, iconSize, model::next)
+    TransportButtons(model, Modifier.size(buttonSize), enabled, iconSize, playSize, compact = true)
 }
 
 @Composable
@@ -201,50 +182,16 @@ private fun Modifier.openPlayerOnSwipe(enabled: Boolean, shared: PlayerSharedLay
 }
 
 @Composable
-private fun DockTabs(selected: PhoneTab, onTab: (PhoneTab) -> Unit, onDragTab: (PhoneTab) -> Unit) {
-    val changeTab by rememberUpdatedState(onTab)
-    val dragToTab by rememberUpdatedState(onDragTab)
-    val activeTab by rememberUpdatedState(selected)
-    val direction = LocalLayoutDirection.current
+internal fun DockTabs(selected: PhoneTab, onTab: (PhoneTab) -> Unit, onDragTab: (PhoneTab) -> Unit) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val count = PhoneTab.entries.size
     val position = rememberRailPosition(selected.ordinal.toFloat(), count)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(4.dp).pointerInput(direction) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            val drag = awaitTouchSlopOrCancellation(down.id) { change, _ ->
-                val delta = change.position - down.position
-                if (abs(delta.x) > abs(delta.y)) change.consume()
-            }
-                ?: return@awaitEachGesture
-            val movement = drag.position - down.position
-            if (abs(movement.x) <= abs(movement.y)) return@awaitEachGesture
-            var lastTab = activeTab
-            fun trackDrag(x: Float) {
-                val start = if (direction == LayoutDirection.Ltr) x else size.width - x
-                val fraction = (start / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                position.finger = railPosition(x, size.width, count, direction == LayoutDirection.Rtl)
-                val target = tabAt(fraction)
-                if (target != lastTab) {
-                    lastTab = target
-                    dragToTab(target)
-                }
-            }
-            try {
-                trackDrag(drag.position.x)
-                if (horizontalDrag(drag.id) { change ->
-                        change.consume()
-                        trackDrag(change.position.x)
-                    }) {
-                    val up = currentEvent.changes.firstOrNull { it.id == drag.id }
-                    if (up != null) trackDrag(up.position.x)
-                }
-            } finally {
-                position.release()
-            }
-        }
-    }) {
+    val drag = Modifier.railDrag(position, rtl, count, liveFrom = selected.ordinal) { next ->
+        onDragTab(PhoneTab.entries[next])
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(4.dp).then(drag)) {
         val cell = maxWidth / count
         CompatibleGlassSurface(Modifier.matchParentSize().wrapContentSize(Alignment.CenterStart).width(cell).fillMaxHeight()
             .offset { androidx.compose.ui.unit.IntOffset((cell.toPx() * position.value).roundToInt(), 0) }
@@ -252,7 +199,7 @@ private fun DockTabs(selected: PhoneTab, onTab: (PhoneTab) -> Unit, onDragTab: (
             dragging = { position.dragging || pressed })
         Row(Modifier.fillMaxWidth().selectableGroup()) {
             PhoneTab.entries.forEach { tab ->
-                DockTab(tab, selected == tab, position.dragging, interaction, Modifier.weight(1f)) { changeTab(tab) }
+                DockTab(tab, selected == tab, position.dragging, interaction, Modifier.weight(1f)) { onTab(tab) }
             }
         }
     }
@@ -269,29 +216,5 @@ private fun DockTab(tab: PhoneTab, selected: Boolean, dragging: Boolean, interac
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
         Icon(tab.icon, null, Modifier.size(if (tab == PhoneTab.Library) 26.dp else 23.dp), tint = tint)
         Text(tab.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 10.sp, lineHeight = 13.sp, color = tint, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-private fun tabAt(fraction: Float): PhoneTab =
-    PhoneTab.entries[(fraction * PhoneTab.entries.size).toInt().coerceIn(PhoneTab.entries.indices)]
-
-@Composable
-private fun DockControl(element: PlayerElement, icon: ImageVector, label: String, enabled: Boolean, size: Dp, iconSize: Dp, action: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    IconButton(onClick = action, enabled = enabled, modifier = Modifier.size(size).playerElement(element), interactionSource = interaction) {
-        Icon(icon, label, Modifier.size(iconSize).dockPressFeedback(interaction),
-            tint = LocalContentColor.current.copy(alpha = if (enabled) 1f else .65f))
-    }
-}
-
-@Composable
-internal fun Modifier.dockPressFeedback(interaction: MutableInteractionSource): Modifier {
-    val pressed by interaction.collectIsPressedAsState()
-    val reduced = LocalReducedMotion.current
-    val scale by animateFloatAsState(if (pressed && !reduced) .95f else 1f,
-        if (reduced) snap() else CodaMotion.press, label = "Dock button press")
-    return graphicsLayer {
-        scaleX = scale
-        scaleY = scale
     }
 }

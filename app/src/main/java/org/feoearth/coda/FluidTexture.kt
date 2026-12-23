@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -23,50 +24,32 @@ internal class FluidTexture private constructor(
     val width: Int,
     val height: Int,
     private val preparedRaw: Bitmap?,
-    private val srgbPixels: IntArray?,
-    private var canvasBitmap: Bitmap?,
-    private var featheredBitmap: Bitmap?,
-    private var motifBitmap: Bitmap?,
+    private var srgbPixels: IntArray?,
+    @Volatile private var layers: CanvasLayers?,
     internal val cacheWeightBytes: Int,
 ) {
     val raw: Bitmap
         get() = preparedRaw ?: error("RGBA_F16 texture is only prepared on API 33+")
 
-    val canvas: Bitmap
-        get() {
-            canvasBitmap?.let { return it }
-            return materializeCanvasBitmaps().first
-        }
+    private class CanvasLayers(val canvas: Bitmap, val feathered: Bitmap, val motif: Bitmap)
 
-    val feathered: Bitmap
-        get() {
-            featheredBitmap?.let { return it }
-            return materializeCanvasBitmaps().second
-        }
+    val canvasReady get() = layers != null
+    val canvas: Bitmap get() = (layers ?: materializeCanvasBitmaps()).canvas
+    val feathered: Bitmap get() = (layers ?: materializeCanvasBitmaps()).feathered
+    val motif: Bitmap get() = (layers ?: materializeCanvasBitmaps()).motif
 
-    val motif: Bitmap
-        get() {
-            motifBitmap?.let { return it }
-            return materializeCanvasBitmaps().third
-        }
+    suspend fun prepareCanvas() {
+        if (!canvasReady) withContext(preparation) { materializeCanvasBitmaps() }
+    }
 
     @Synchronized
-    private fun materializeCanvasBitmaps(): Triple<Bitmap, Bitmap, Bitmap> {
-        val existingCanvas = canvasBitmap
-        val existingFeathered = featheredBitmap
-        val existingMotif = motifBitmap
-        if (existingCanvas != null && existingFeathered != null && existingMotif != null) {
-            return Triple(existingCanvas, existingFeathered, existingMotif)
-        }
+    private fun materializeCanvasBitmaps(): CanvasLayers {
+        layers?.let { return it }
         val base = checkNotNull(srgbPixels) { "Missing base pixels for Canvas fluid fallback" }
-        val (edge, motifPixels) = FluidPixelPipeline.buildFeatheredLayers(base, width, height)
-        val c = Bitmap.createBitmap(base, width, height, Bitmap.Config.ARGB_8888)
-        val f = Bitmap.createBitmap(edge, width, height, Bitmap.Config.ARGB_8888)
-        val m = Bitmap.createBitmap(motifPixels, width, height, Bitmap.Config.ARGB_8888)
-        canvasBitmap = c
-        featheredBitmap = f
-        motifBitmap = m
-        return Triple(c, f, m)
+        val prepared = canvasLayers(base, width, height)
+        srgbPixels = null
+        layers = prepared
+        return prepared
     }
 
     companion object {
@@ -74,18 +57,39 @@ internal class FluidTexture private constructor(
             override fun sizeOf(key: String, value: FluidTexture) = value.cacheWeightBytes
         }
 
-        private val halfScratchBuffer = ThreadLocal<ByteBuffer>()
+        // A switch can briefly have two decodes in flight. Serialize only the CPU step,
+        // and check the cache again once the previous cover has finished.
+        private val preparation = Dispatchers.Default.limitedParallelism(1)
+        private val halfScratchBuffer = AtomicReference<ByteBuffer?>()
+
+        fun trimMemory(hidden: Boolean) {
+            halfScratchBuffer.set(null)
+            FluidPixelPipeline.clearScratch()
+            if (hidden) cache.trimToSize(2 * 1024 * 1024) else cache.evictAll()
+        }
 
         fun cached(url: String): FluidTexture? = cache.get(url)
 
         suspend fun load(context: Context, url: String): FluidTexture? {
             cache.get(url)?.let { return it }
-            val request = ImageRequest.Builder(context).data(coverUrl(url, 384))
-                .size(320).precision(Precision.INEXACT).allowHardware(false).build()
-            val decoded = context.imageLoader.execute(request).image?.toBitmap() ?: return null
-            return withContext(Dispatchers.Default) {
-                cache.get(url) ?: prepare(decoded).also { cache.put(url, it) }
+            val data = withContext(Dispatchers.IO) {
+                OfflineMetadataStore.obtain(context).artworkFile(url) ?: coverUrl(url, 384)
             }
+            val request = ImageRequest.Builder(context).data(data)
+                .size(320).precision(Precision.INEXACT).allowHardware(false).build()
+            val decoded = context.imageLoader.execute(request).image ?: return null
+            return withContext(preparation) {
+                cache.get(url) ?: prepare(decoded.toBitmap()).also { cache.put(url, it) }
+            }
+        }
+
+        private fun canvasLayers(base: IntArray, w: Int, h: Int): CanvasLayers {
+            val (edge, motif) = FluidPixelPipeline.buildFeatheredLayers(base, w, h)
+            return CanvasLayers(
+                Bitmap.createBitmap(base, w, h, Bitmap.Config.ARGB_8888),
+                Bitmap.createBitmap(edge, w, h, Bitmap.Config.ARGB_8888),
+                Bitmap.createBitmap(motif, w, h, Bitmap.Config.ARGB_8888),
+            )
         }
 
         private fun prepare(source: Bitmap): FluidTexture {
@@ -99,41 +103,33 @@ internal class FluidTexture private constructor(
 
             return if (Build.VERSION.SDK_INT >= 33) {
                 val byteCount = count * 8
-                val buffer = halfScratchBuffer.get()?.takeIf { it.capacity() >= byteCount }?.apply {
-                    clear()
-                    limit(byteCount)
-                } ?: ByteBuffer.allocate(maxOf(byteCount, 320 * 320 * 8)).order(ByteOrder.nativeOrder()).also {
-                    it.limit(byteCount)
-                    halfScratchBuffer.set(it)
-                }
+                val buffer = halfScratchBuffer.getAndSet(null)?.takeIf { it.capacity() >= byteCount }
+                    ?: ByteBuffer.allocate(byteCount).order(ByteOrder.nativeOrder())
+                buffer.clear()
+                buffer.limit(byteCount)
                 FluidPixelPipeline.blurToSrgbAndHalf(pixels, w, h, buffer)
                 val raw = Bitmap.createBitmap(w, h, Bitmap.Config.RGBA_F16, false, ColorSpace.get(ColorSpace.Named.SRGB))
-                buffer.position(0)
                 raw.copyPixelsFromBuffer(buffer)
-                // Keep compact srgbPixels (4B/px) so Canvas fallback on low-power/thermal states can materialize lazily,
-                // saving 8B/px (~0.82 MB per cached cover) during normal AGSL shader playback.
+                halfScratchBuffer.set(buffer)
+                // Keep the compact sRGB copy until Canvas fallback materializes. Reserve
+                // its full eventual cost (F16 plus three ARGB layers) in the LRU budget.
                 FluidTexture(
                     width = w,
                     height = h,
                     preparedRaw = raw,
                     srgbPixels = pixels,
-                    canvasBitmap = null,
-                    featheredBitmap = null,
-                    motifBitmap = null,
-                    cacheWeightBytes = count * 12,
+                    layers = null,
+                    cacheWeightBytes = count * 20,
                 )
             } else {
                 // API 26-32 never executes AGSL RuntimeShader; skip RGBA_F16 and half-float conversion entirely.
                 FluidPixelPipeline.blurToSrgb(pixels, w, h)
-                val (edge, motifPixels) = FluidPixelPipeline.buildFeatheredLayers(pixels, w, h)
                 FluidTexture(
                     width = w,
                     height = h,
                     preparedRaw = null,
                     srgbPixels = null,
-                    canvasBitmap = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888),
-                    featheredBitmap = Bitmap.createBitmap(edge, w, h, Bitmap.Config.ARGB_8888),
-                    motifBitmap = Bitmap.createBitmap(motifPixels, w, h, Bitmap.Config.ARGB_8888),
+                    layers = canvasLayers(pixels, w, h),
                     cacheWeightBytes = count * 12,
                 )
             }
@@ -150,30 +146,38 @@ internal object FluidPixelPipeline {
     private const val KERNEL_SIZE = RADIUS * 2 + 1
     private const val SRGB_LUT_STEPS = 4096
 
-    val gaussian: FloatArray = FloatArray(KERNEL_SIZE) { exp(-((it - 42f) / 14f).pow(2) / 2f) }.let { values ->
-        val sum = values.sum()
-        FloatArray(values.size) { values[it] / sum }
+    // A memory-pressure callback can arrive before the first frame. Keep it
+    // from building gamma and convolution tables just to release idle buffers.
+    private object Tables {
+        val gaussian: FloatArray = FloatArray(KERNEL_SIZE) { exp(-((it - RADIUS.toFloat()) / 14f).pow(2) / 2f) }.let { values ->
+            val sum = values.sum()
+            FloatArray(values.size) { values[it] / sum }
+        }
+
+        val linearLut: FloatArray = FloatArray(256) {
+            val s = it / 255f
+            if (s <= .04045f) s / 12.92f else ((s + .055f) / 1.055f).pow(2.4f)
+        }
+
+        // Piecewise-linear LUT over [0, 1] with 4096 intervals: max error < 1.5e-5 (30x finer than RGBA_F16 ULP).
+        val srgbLut: FloatArray = FloatArray(SRGB_LUT_STEPS + 1) {
+            val x = it.toFloat() / SRGB_LUT_STEPS
+            if (x <= .0031308f) 12.92f * x else 1.055f * x.pow(1f / 2.4f) - .055f
+        }
     }
 
-    val linearLut: FloatArray = FloatArray(256) {
-        val s = it / 255f
-        if (s <= .04045f) s / 12.92f else ((s + .055f) / 1.055f).pow(2.4f)
+    // Only the 85 horizontally blurred rows contributing to the current output
+    // row are live. The padded input row doubles as the vertical accumulator.
+    private class Scratch(w: Int, h: Int) {
+        val row = FloatArray((w + 2 * RADIUS) * 3)
+        val rows = Array(minOf(h, KERNEL_SIZE)) { FloatArray(w * 3) }
+        fun fits(w: Int, h: Int) = row.size >= (w + 2 * RADIUS) * 3 && rows.size >= minOf(h, KERNEL_SIZE)
     }
 
-    // Piecewise-linear LUT over [0, 1] with 4096 intervals: max error < 1.5e-5 (30x finer than RGBA_F16 ULP).
-    private val srgbLut: FloatArray = FloatArray(SRGB_LUT_STEPS + 1) {
-        val x = it.toFloat() / SRGB_LUT_STEPS
-        if (x <= .0031308f) 12.92f * x else 1.055f * x.pow(1f / 2.4f) - .055f
-    }
-
-    private val floatScratch = ThreadLocal<Pair<FloatArray, FloatArray>>()
-
-    private fun acquireBuffers(length: Int): Pair<FloatArray, FloatArray> {
-        val existing = floatScratch.get()
-        if (existing != null && existing.first.size >= length) return existing
-        val allocSize = maxOf(length, 320 * 320 * 3)
-        return (FloatArray(allocSize) to FloatArray(allocSize)).also { floatScratch.set(it) }
-    }
+    // Featured cards and the player run on a shared dispatcher. Keep one idle
+    // workspace process-wide, without sharing a mutable array between workers.
+    private val idle = AtomicReference<Scratch?>()
+    fun clearScratch() = idle.set(null)
 
     fun srgbFast(x: Float): Float {
         if (x <= .0031308f) return if (x <= 0f) 0f else 12.92f * x
@@ -181,6 +185,7 @@ internal object FluidPixelPipeline {
         val scaled = x * SRGB_LUT_STEPS
         val index = scaled.toInt()
         val frac = scaled - index
+        val srgbLut = Tables.srgbLut
         val base = srgbLut[index]
         return base + (srgbLut[index + 1] - base) * frac
     }
@@ -212,65 +217,102 @@ internal object FluidPixelPipeline {
         return (sign or rounded).toShort()
     }
 
-    fun blurLinear(pixels: IntArray, w: Int, h: Int, layer: FloatArray, scratch: FloatArray) {
-        val count = w * h
-        val lin = linearLut
-        var outIdx = 0
-        for (i in 0 until count) {
-            val pixel = pixels[i]
-            val a = pixel ushr 24
-            if (a == 255) {
-                layer[outIdx] = lin[(pixel shr 16) and 255]
-                layer[outIdx + 1] = lin[(pixel shr 8) and 255]
-                layer[outIdx + 2] = lin[pixel and 255]
-            } else if (a == 0) {
-                layer[outIdx] = 0f
-                layer[outIdx + 1] = 0f
-                layer[outIdx + 2] = 0f
-            } else {
-                val alpha = a * (1f / 255f)
-                layer[outIdx] = lin[(pixel shr 16) and 255] * alpha
-                layer[outIdx + 1] = lin[(pixel shr 8) and 255] * alpha
-                layer[outIdx + 2] = lin[pixel and 255] * alpha
+    fun blurToSrgb(pixels: IntArray, w: Int, h: Int) = blur(pixels, w, h, null)
+
+    fun blurToSrgbAndHalf(pixels: IntArray, w: Int, h: Int, halfOut: ByteBuffer) = blur(pixels, w, h, halfOut)
+
+    private fun blur(pixels: IntArray, w: Int, h: Int, halfOut: ByteBuffer?) {
+        if (w == 0 || h == 0) return
+        val scratch = idle.getAndSet(null)?.takeIf { it.fits(w, h) } ?: Scratch(w, h)
+        val row = scratch.row
+        val rows = scratch.rows
+        val stride = w * 3
+        var loaded = 0
+        var pixel = 0
+        for (y in 0 until h) {
+            // Consume input before overwriting pixels in place. Row y+42 replaces
+            // y-43, which was last used for the preceding output row.
+            while (loaded <= minOf(y + RADIUS, h - 1)) {
+                horizontal(pixels, loaded * w, w, row, rows[loaded % KERNEL_SIZE])
+                loaded++
             }
-            outIdx += 3
+            vertical(y, h, row, rows, stride)
+            var i = 0
+            while (i < stride) {
+                val r = srgbFast(row[i])
+                val g = srgbFast(row[i + 1])
+                val b = srgbFast(row[i + 2])
+                if (halfOut != null) {
+                    val pos = pixel * 8
+                    halfOut.putShort(pos, floatToHalfBits(r))
+                    halfOut.putShort(pos + 2, floatToHalfBits(g))
+                    halfOut.putShort(pos + 4, floatToHalfBits(b))
+                    halfOut.putShort(pos + 6, 0x3c00)
+                }
+                pixels[pixel++] = (255 shl 24) or (byte(r) shl 16) or (byte(g) shl 8) or byte(b)
+                i += 3
+            }
         }
-        blurHorizontal(layer, scratch, w, h)
-        blurVerticalRowStreaming(scratch, layer, w, h)
+        if (w <= 320 && h <= 320) idle.compareAndSet(null, scratch)
     }
 
-    fun blurToSrgb(pixels: IntArray, w: Int, h: Int) {
-        val count = w * h
-        val (layer, scratch) = acquireBuffers(count * 3)
-        blurLinear(pixels, w, h, layer, scratch)
-        var idx = 0
-        for (i in 0 until count) {
-            val r = srgbFast(layer[idx])
-            val g = srgbFast(layer[idx + 1])
-            val b = srgbFast(layer[idx + 2])
-            idx += 3
-            pixels[i] = (255 shl 24) or (byte(r) shl 16) or (byte(g) shl 8) or byte(b)
+    private fun vertical(y: Int, h: Int, row: FloatArray, rows: Array<FloatArray>, stride: Int) {
+        val kernel = Tables.gaussian
+        val centerWeight = kernel[RADIUS]
+        val center = rows[y % KERNEL_SIZE]
+        for (i in 0 until stride) row[i] = center[i] * centerWeight
+        for (k in 1..RADIUS) {
+            val weight = kernel[RADIUS + k]
+            val top = rows[(y - k).coerceAtLeast(0) % KERNEL_SIZE]
+            val bottom = rows[(y + k).coerceAtMost(h - 1) % KERNEL_SIZE]
+            for (i in 0 until stride) row[i] += (top[i] + bottom[i]) * weight
         }
     }
 
-    fun blurToSrgbAndHalf(pixels: IntArray, w: Int, h: Int, halfOut: ByteBuffer) {
-        val count = w * h
-        val (layer, scratch) = acquireBuffers(count * 3)
-        blurLinear(pixels, w, h, layer, scratch)
-        val halfOne = 0x3c00.toShort()
-        var idx = 0
-        var bytePos = 0
-        for (i in 0 until count) {
-            val r = srgbFast(layer[idx])
-            val g = srgbFast(layer[idx + 1])
-            val b = srgbFast(layer[idx + 2])
-            idx += 3
-            halfOut.putShort(bytePos, floatToHalfBits(r))
-            halfOut.putShort(bytePos + 2, floatToHalfBits(g))
-            halfOut.putShort(bytePos + 4, floatToHalfBits(b))
-            halfOut.putShort(bytePos + 6, halfOne)
-            bytePos += 8
-            pixels[i] = (255 shl 24) or (byte(r) shl 16) or (byte(g) shl 8) or byte(b)
+    private fun horizontal(
+        pixels: IntArray, start: Int, w: Int, row: FloatArray, output: FloatArray,
+    ) {
+        val pad = RADIUS * 3
+        val stride = w * 3
+        val lin = Tables.linearLut
+        var index = pad
+        for (i in start until start + w) {
+            val p = pixels[i]
+            val alpha = (p ushr 24) * (1f / 255f)
+            row[index++] = lin[(p ushr 16) and 255] * alpha
+            row[index++] = lin[(p ushr 8) and 255] * alpha
+            row[index++] = lin[p and 255] * alpha
+        }
+        // Replicate the edge pixels once, even for images narrower than the radius.
+        for (x in 0 until RADIUS) {
+            val i = x * 3
+            for (channel in 0..2) {
+                row[i + channel] = row[pad + channel]
+                row[index + i + channel] = row[index - 3 + channel]
+            }
+        }
+        val kernel = Tables.gaussian
+        val centerWeight = kernel[RADIUS]
+        for (i in 0 until stride) output[i] = row[pad + i] * centerWeight
+        // 42 symmetric pairs, three at a time. Each pass reads and writes the
+        // destination once, retaining the original summation order per channel.
+        var k = 1
+        while (k <= RADIUS) {
+            val w0 = kernel[RADIUS + k]
+            val w1 = kernel[RADIUS + k + 1]
+            val w2 = kernel[RADIUS + k + 2]
+            val left = pad - k * 3
+            val right = pad + k * 3
+            for (i in 0 until stride) {
+                val l = left + i
+                val r = right + i
+                var sum = output[i]
+                sum += (row[l] + row[r]) * w0
+                sum += (row[l - 3] + row[r + 3]) * w1
+                sum += (row[l - 6] + row[r + 6]) * w2
+                output[i] = sum
+            }
+            k += 3
         }
     }
 
@@ -304,110 +346,6 @@ internal object FluidPixelPipeline {
             }
         }
         return edge to motif
-    }
-
-    private fun blurHorizontal(input: FloatArray, output: FloatArray, w: Int, h: Int) {
-        val kernel = gaussian
-        val centerWeight = kernel[RADIUS]
-        val rowStride = w * 3
-        val interiorStart = RADIUS.coerceAtMost(w)
-        val interiorEnd = (w - RADIUS).coerceAtLeast(interiorStart)
-        val maxCol = w - 1
-
-        for (y in 0 until h) {
-            val rowBase = y * rowStride
-            // Left border [0, interiorStart)
-            for (x in 0 until interiorStart) {
-                val center = rowBase + x * 3
-                var r = input[center] * centerWeight
-                var g = input[center + 1] * centerWeight
-                var b = input[center + 2] * centerWeight
-                for (k in 1..RADIUS) {
-                    val weight = kernel[RADIUS + k]
-                    val lx = (x - k).coerceAtLeast(0)
-                    val rx = (x + k).coerceAtMost(maxCol)
-                    val lAt = rowBase + lx * 3
-                    val rAt = rowBase + rx * 3
-                    r += (input[lAt] + input[rAt]) * weight
-                    g += (input[lAt + 1] + input[rAt + 1]) * weight
-                    b += (input[lAt + 2] + input[rAt + 2]) * weight
-                }
-                output[center] = r
-                output[center + 1] = g
-                output[center + 2] = b
-            }
-            // Branchless interior [interiorStart, interiorEnd)
-            for (x in interiorStart until interiorEnd) {
-                val center = rowBase + x * 3
-                var r = input[center] * centerWeight
-                var g = input[center + 1] * centerWeight
-                var b = input[center + 2] * centerWeight
-                for (k in 1..RADIUS) {
-                    val weight = kernel[RADIUS + k]
-                    val step = k * 3
-                    val lAt = center - step
-                    val rAt = center + step
-                    r += (input[lAt] + input[rAt]) * weight
-                    g += (input[lAt + 1] + input[rAt + 1]) * weight
-                    b += (input[lAt + 2] + input[rAt + 2]) * weight
-                }
-                output[center] = r
-                output[center + 1] = g
-                output[center + 2] = b
-            }
-            // Right border [interiorEnd, w)
-            for (x in interiorEnd until w) {
-                val center = rowBase + x * 3
-                var r = input[center] * centerWeight
-                var g = input[center + 1] * centerWeight
-                var b = input[center + 2] * centerWeight
-                for (k in 1..RADIUS) {
-                    val weight = kernel[RADIUS + k]
-                    val lx = (x - k).coerceAtLeast(0)
-                    val rx = (x + k).coerceAtMost(maxCol)
-                    val lAt = rowBase + lx * 3
-                    val rAt = rowBase + rx * 3
-                    r += (input[lAt] + input[rAt]) * weight
-                    g += (input[lAt + 1] + input[rAt + 1]) * weight
-                    b += (input[lAt + 2] + input[rAt + 2]) * weight
-                }
-                output[center] = r
-                output[center + 1] = g
-                output[center + 2] = b
-            }
-        }
-    }
-
-    /**
-     * Row-streaming vertical Gaussian blur: keeps the output row hot in L1 cache and traverses
-     * each source row sequentially (unit-stride vectorizable FMA loop instead of strided column jumps).
-     */
-    private fun blurVerticalRowStreaming(input: FloatArray, output: FloatArray, w: Int, h: Int) {
-        val kernel = gaussian
-        val centerWeight = kernel[RADIUS]
-        val rowStride = w * 3
-        val maxRow = h - 1
-        for (y in 0 until h) {
-            val outBase = y * rowStride
-            for (i in 0 until rowStride) {
-                output[outBase + i] = input[outBase + i] * centerWeight
-            }
-            for (k in 1..RADIUS) {
-                val weight = kernel[RADIUS + k]
-                val topBase = (y - k).coerceAtLeast(0) * rowStride
-                val botBase = (y + k).coerceAtMost(maxRow) * rowStride
-                if (topBase == botBase) {
-                    val w2 = weight * 2f
-                    for (i in 0 until rowStride) {
-                        output[outBase + i] += input[topBase + i] * w2
-                    }
-                } else {
-                    for (i in 0 until rowStride) {
-                        output[outBase + i] += (input[topBase + i] + input[botBase + i]) * weight
-                    }
-                }
-            }
-        }
     }
 
     private fun byte(value: Float): Int = (value.coerceIn(0f, 1f) * 255f + 0.5f).toInt()

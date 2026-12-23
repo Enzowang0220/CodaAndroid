@@ -23,6 +23,37 @@ class PlatformRetirementTest {
         assertEquals(setOf("wy", "tx", "kg", "kw", "mg", "qs"), CustomSourceScript.platformProviders(null).map(CustomSourceScript::platform).toSet())
     }
 
+    @Test fun repeatedIdLookupsPreserveValidationAndDoNotFreezeTheDirectory() {
+        val original = MusicProvider.entries.associate { it.sourceId to it.label }
+        val name = "source-with-dashes.2"
+        val owner = MusicProvider.of(name)
+        try {
+            MusicProvider.publish(mapOf(name to "初始名称"))
+            assertEquals("初始名称", owner.label)
+            assertEquals(owner, legacyTrackProvider("$name:42"))
+            assertEquals(owner, MusicProvider.decode(name.uppercase()))
+            MusicProvider.publish(mapOf(name to "新名称"))
+            assertEquals("新名称", owner.label)
+            MusicProvider.publish(emptyMap())
+            assertEquals(name, owner.label)
+            assertTrue(MusicProvider.entries.isEmpty())
+            assertEquals(owner, MusicProvider.decode(name))
+            assertSame(MusicProvider.QQ, legacyTrackProvider("qq:42"))
+            assertSame(MusicProvider.Netease, legacyTrackProvider("00001"))
+            assertNull(legacyTrackProvider("00000"))
+            for (id in listOf("file:123", "collection:4", "local:1", "content://test", "https://test", ":123")) {
+                assertNull(legacyTrackProvider(id))
+            }
+            for (invalid in listOf("", "a".repeat(65), "bad/name", "white space", "a:1")) {
+                assertNull(MusicProvider.decode(invalid))
+                assertThrows(IllegalArgumentException::class.java) { MusicProvider.of(invalid) }
+            }
+            assertThrows(IllegalArgumentException::class.java) { MusicProvider.of(name.uppercase()) }
+        } finally {
+            MusicProvider.publish(original)
+        }
+    }
+
     @Test fun missingOwnerCannotBeReplacedByAnUnrelatedPlatform() = runBlocking {
         val song = Track("missing:007", "Song", "Singer", duration = 200000)
         val routing = fixtureRouting({ listOf(MusicProvider.QQ) }, { it == MusicProvider.QQ },

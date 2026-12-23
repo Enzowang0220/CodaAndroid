@@ -7,11 +7,26 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 
 /** Fictional tracks encoded by Coda 575e364's Swift Codable models. */
 class HandoffInteropTest {
     private val device = "E764532D-350C-4526-B3C7-F30BB0388942"
     private fun fixture(key: String) = requireNotNull(javaClass.getResource("/handoff/$key.json")).readText()
+
+    @Test fun queueAndDeviceIdsKeepCanonicalUuidRoundTripRules() {
+        fun checkId(value: String) {
+            val expected = value.length == 36 &&
+                runCatching { UUID.fromString(value).toString().equals(value, true) }.getOrDefault(false)
+            assertEquals(value, expected, HandoffCodec.uuid(value))
+        }
+        for (id in listOf(device, device.lowercase(), UUID(0, 0).toString(), UUID(-1, -1).toString(),
+            device.dropLast(1), device + "0", "1-2-3-4-5", "", "{$device}")) checkId(id)
+        val chars = (0..127).map(Int::toChar) + listOf('０', '１', '９', 'Ｆ', '٠', 'Ä', '‐', '\ud800')
+        for (index in device.indices) {
+            for (char in chars) checkId(device.replaceRange(index, index + 1, char.toString()))
+        }
+    }
 
     @Test fun swiftCheckpointAndPlatformHandlesRoundTrip() {
         val offer = requireNotNull(HandoffCodec.parseOffer(JSONObject(fixture("offer")), device, 65241))

@@ -74,9 +74,10 @@ internal class PlaybackSync(private val context: Context) {
         verify(account)
         val arrangement = checkpoint.arrangement
         val slots = arrangement.slots
-        val index = arrangement.order.indexOfFirst { slots[it].id == checkpoint.currentId }
+        val order = arrangement.order
+        val index = order.indexOfFirst { slots[it].id == checkpoint.currentId }
         if (index < 0) throw IOException("当前播放进度无效")
-        val track = slots[arrangement.order[index]].track
+        val track = slots[order[index]].track
         val previous = files.ownRecord(SyncDomain.Playback)?.let { HandoffCodec.parseOffer(it, files.deviceID, account) }
         val current = HandoffCodec.encodeQueue(arrangement, account)
         val hash = Hashing.sha256Hex(current.toString())

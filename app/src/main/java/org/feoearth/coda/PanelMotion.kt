@@ -16,11 +16,13 @@ internal class PanelMotion(val progress: State<Float>, val closing: Boolean, val
 
 /** Keep actions such as saving and downloading from firing again during the last exit frames. */
 internal fun Modifier.blockWhileClosing(motion: PanelMotion?): Modifier {
-    if (motion?.closing != true) return this
-    return clearAndSetSemantics {}.pointerInput(Unit) {
-        awaitPointerEventScope {
-            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-        }
+    return if (motion?.closing == true) inactivePage() else this
+}
+
+/** Outgoing pages remain composed for drawing but cannot accept a second tap. */
+internal fun Modifier.inactivePage(): Modifier = clearAndSetSemantics {}.pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
     }
 }
 

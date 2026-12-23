@@ -77,7 +77,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.rememberAsyncImagePainter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlin.math.abs
@@ -223,15 +225,6 @@ internal fun CoverFlowView(
             if (items.isEmpty()) 0 else position.value.roundToInt().coerceIn(0, items.lastIndex)
         }
     }
-    LaunchedEffect(items, focusedIndex) {
-        if (items.isEmpty()) {
-            prefetcher.cancelAll()
-            return@LaunchedEffect
-        }
-        val prioritized = CoverFlowArtworkSpec.prioritizedWindow(items, focusedIndex)
-        val desired = prioritized.map { raw -> CoverFlowArtworkSpec.resolve(context, raw) }
-        prefetcher.updateWindow(desired)
-    }
 
     fun moveTo(targetIndex: Float, velocitySlotsPerSec: Float = 0f, fromPosition: Float? = null) {
         val currentItems = latestItems
@@ -288,6 +281,17 @@ internal fun CoverFlowView(
 
         val visibleRange by remember(geometry, items.size) {
             derivedStateOf { geometry.visibleRange(position.value, items.size) }
+        }
+        LaunchedEffect(items, focusedIndex, visibleRange, prefetcher) {
+            val prioritized = CoverFlowArtworkSpec.prioritizedWindow(items, focusedIndex, visible = visibleRange)
+            if (prioritized.isEmpty()) {
+                prefetcher.cancelAll()
+            } else {
+                val desired = withContext(Dispatchers.IO) {
+                    prioritized.map { raw -> CoverFlowArtworkSpec.resolve(context, raw) }
+                }
+                prefetcher.updateWindow(desired)
+            }
         }
         val captionIndices by remember(items) {
             derivedStateOf {
@@ -510,10 +514,9 @@ internal fun CoverFlowCardFace(
     val placeholderColor = CoverFlowReflection.placeholderColor(darkTheme)
     val iconTint = CoverFlowReflection.placeholderIconColor(darkTheme)
 
-    val imageRequest = remember(appContext, item.artwork) {
-        item.artwork?.takeIf { it.isNotBlank() }?.let { art ->
-            CoverFlowArtworkSpec.buildRequest(appContext, art)
-        }
+    val data = item.artwork?.let { rememberArtworkData(it, CoverFlowArtworkSpec.ARTWORK_PX) }
+    val imageRequest = remember(appContext, data) {
+        data?.let { CoverFlowArtworkSpec.buildRequest(appContext, CoverFlowArtworkSpec.fromData(it)) }
     }
     val painter = if (imageRequest != null) {
         rememberAsyncImagePainter(model = imageRequest)

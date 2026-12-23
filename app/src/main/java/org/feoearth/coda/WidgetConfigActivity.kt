@@ -31,9 +31,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.isEmpty
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -196,8 +198,11 @@ private fun WidgetPreview(appearance: WidgetAppearance, size: WidgetSize) {
     val sample by produceState<PreviewData?>(null, app) {
         val state = MusicWidgets.snapshot(app)
         val displayed = if (state.track != null) state else state.copy(
-            track = Track("preview", "山谷回声", "Coda"), position = 65_000, duration = 180_000)
-        value = PreviewData(displayed, app.systemCover(state.track?.artwork, 192))
+            track = Track("preview", "山谷回声", "Coda", "山谷来信"), position = 65_000, duration = 180_000)
+        val side = WidgetPixels(app.resources.displayMetrics).artwork
+        val cover = if (state.track != null) app.systemCover(state.track.artwork, side)
+        else withContext(Dispatchers.Default) { app.getDrawable(R.drawable.coda_icon)?.toBitmap(side, side) }
+        value = PreviewData(displayed, cover)
     }
     val light = appearance.allowsDarkInk && appearance.darkInk
     val backdrop = remember(light) {
@@ -208,9 +213,14 @@ private fun WidgetPreview(appearance: WidgetAppearance, size: WidgetSize) {
         .background(backdrop, RoundedCornerShape(24.dp)).padding(8.dp), contentAlignment = Alignment.Center) {
         val data = sample ?: return@Box
         key(size) {
-            val remote by produceState<RemoteViews?>(null, appearance, data) {
-                value = withContext(Dispatchers.Default) {
-                    widgetViews(app, size, data.state, data.art, appearance, preview = true)
+            val latest by rememberUpdatedState(appearance)
+            val remote by produceState<RemoteViews?>(null, data) {
+                // Coalesce slider changes while painting high-density previews off the UI thread.
+                snapshotFlow { latest }.collect { style ->
+                    value = withContext(Dispatchers.Default) {
+                        widgetViews(app, size, data.state, data.art, style, preview = true)
+                    }
+                    delay(40)
                 }
             }
             val area = when (size) {

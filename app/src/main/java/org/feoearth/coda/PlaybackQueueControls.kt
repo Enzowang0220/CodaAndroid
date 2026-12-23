@@ -15,7 +15,9 @@ import kotlin.coroutines.resume
 internal const val EDIT_PLAYBACK_QUEUE = "coda.queue.edit"
 internal const val PLAYBACK_HANDOFF = "coda.queue.handoff"
 
-internal class PlaybackQueueControls(private val controller: () -> MediaController?) {
+internal class PlaybackQueueControls(
+    private val onSelection: () -> Unit, private val controller: () -> MediaController?,
+) {
     val state = PlayerQueue.state
 
     fun insert(track: Track, intent: PlaybackIntent, next: Boolean, offlineScope: String? = null) {
@@ -43,11 +45,13 @@ internal class PlaybackQueueControls(private val controller: () -> MediaControll
         val next = skip == ArtworkSkip.Next
         val index = if (next) player.nextMediaItemIndex else player.previousMediaItemIndex
         if (index !in 0 until player.mediaItemCount || player.getMediaItemAt(index).queueSlotId() != target) return false
+        onSelection()
         if (next) player.seekToNextMediaItem() else player.seekToPreviousMediaItem()
         return true
     }
 
     fun select(id: String) {
+        onSelection()
         RuntimeAccess.selected(id)
         edit("select") { putString("slot", id) }
     }
@@ -58,6 +62,7 @@ internal class PlaybackQueueControls(private val controller: () -> MediaControll
     suspend fun publish(account: Long) = handoff(Bundle().apply { putLong("account", account) })
 
     suspend fun resume(offer: PlaybackOffer) {
+        onSelection()
         val request = UUID.randomUUID().toString()
         activeResume.set(request)
         try {

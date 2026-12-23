@@ -4,7 +4,8 @@ package org.feoearth.coda
 import java.util.Locale
 
 private val validSource = Regex("[a-z0-9._-]{1,64}")
-private val reservedSources = setOf(".", "..", "local", "collection", "file", "content", "media", "http", "https", "unknown")
+private val nonTrackSources = setOf("local", "collection", "file", "content", "media", "http", "https")
+private val reservedSources = nonTrackSources + setOf(".", "..", "unknown")
 internal fun validCatalogId(id: String) = id.matches(validSource) && id !in reservedSources
 
 @JvmInline
@@ -47,23 +48,31 @@ class MusicProvider private constructor(
         internal fun publish(sources: Map<String, String>) {
             directory = Directory(sources.toMap(), sources.keys.map(::of))
         }
-        fun of(sourceId: String): MusicProvider {
-            legacyIds.firstOrNull { it.sourceId == sourceId }?.let { return it }
-            require(sourceId.matches(validSource))
-            return MusicProvider(sourceId, sourceId, legacyIds.size)
+        // Only immutable source IDs are reusable. Labels and availability are
+        // always read from the latest published directory.
+        private val identities = FastLruCache<String, MusicProvider>(64, clearOnLowMemory = true)
+
+        private fun identity(sourceId: String): MusicProvider? {
+            if (sourceId.length !in 1..64) return null
+            return identities.getOrPut(sourceId) {
+                if (!sourceId.matches(validSource)) return null
+                legacyIds.firstOrNull { it.sourceId == sourceId } ?: MusicProvider(sourceId, sourceId, legacyIds.size)
+            }
         }
-        fun decode(name: String?): MusicProvider? = name?.lowercase(Locale.ROOT)
-            ?.takeIf { it.matches(validSource) }?.let(::of)
+
+        fun of(sourceId: String): MusicProvider = requireNotNull(identity(sourceId))
+        fun decode(name: String?): MusicProvider? = name?.lowercase(Locale.ROOT)?.let(::identity)
         fun valueOf(name: String) = requireNotNull(decode(name))
         fun values() = entries.toTypedArray()
     }
 }
 
-internal fun legacyTrackProvider(id: String): MusicProvider? = when {
-    id.isNotEmpty() && id.all { it in '0'..'9' } && id.any { it != '0' } -> MusicProvider.Netease
-    ':' in id && id.substringBefore(':') !in setOf("local", "collection", "file", "content", "media", "http", "https") ->
-        MusicProvider.decode(id.substringBefore(':'))
-    else -> null
+internal fun legacyTrackProvider(id: String): MusicProvider? {
+    if (id.all { it in '0'..'9' } && id.any { it != '0' }) return MusicProvider.Netease
+    val delimiter = id.indexOf(':')
+    if (delimiter <= 0) return null
+    val prefix = id.substring(0, delimiter)
+    return if (prefix in nonTrackSources) null else MusicProvider.decode(prefix)
 }
 
 internal fun sourceTrackId(sourceId: String, remoteId: String, cloud: Boolean = false): String {

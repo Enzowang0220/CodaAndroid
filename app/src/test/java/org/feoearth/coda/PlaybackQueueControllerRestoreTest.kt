@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,6 +29,55 @@ import kotlin.random.Random
 @Config(sdk = [35])
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackQueueControllerRestoreTest {
+    @Test
+    fun timelineReusesOccurrencesButRefreshesChangedLocalTags() {
+        val player = ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build()
+        try {
+            val track = Track("local:fixture", "Original", "A", localUri = "content://fixture/song")
+            val initial = List(4) { QueueSlot(QueueSlot.newId(), track) }
+            val previous = initial.mapIndexed { i, slot -> slot.copy(measuredDuration = 50_000L + i) }
+            player.setMediaItems(initial.map { it.toMediaItem() })
+            assertSame(previous, player.currentTimeline.queueSlots(previous))
+
+            player.moveMediaItem(0, 3)
+            val moved = player.currentTimeline.queueSlots(previous)
+            assertSame(previous.first(), moved.last())
+            assertEquals(previous.moving(0, 3), moved)
+
+            val replacement = moved[1].copy(track = track.copy(title = "Updated"), measuredDuration = null)
+            player.replaceMediaItem(1, replacement.toMediaItem())
+            val changed = player.currentTimeline.queueSlots(moved)
+            assertEquals(replacement, changed[1])
+            assertSame(moved[0], changed[0])
+            assertSame(moved[2], changed[2])
+            val extra = QueueSlot(QueueSlot.newId(), track)
+            player.addMediaItem(extra.toMediaItem())
+            assertEquals(changed + extra, player.currentTimeline.queueSlots(changed))
+            player.clearMediaItems()
+            assertTrue(player.currentTimeline.queueSlots(changed).isEmpty())
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
+    fun startupChecksOnlyTheSlotArrayForNewAndLegacyQueues() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("startup-" + UUID.randomUUID(), Context.MODE_PRIVATE)
+        assertFalse(prefs.hasPersistedPlaybackQueue())
+        prefs.edit().putString("queue", "[]").apply()
+        assertFalse(prefs.hasPersistedPlaybackQueue())
+        prefs.edit().putString("queue", "[{}]").apply()
+        assertTrue(prefs.hasPersistedPlaybackQueue())
+        for (raw in listOf("invalid", "{}", "{\"slots\":[]}", "{\"slots\":null}", "{\"slots\":{}}")) {
+            prefs.edit().putString("queue-arrangement", raw).apply()
+            assertFalse(prefs.hasPersistedPlaybackQueue())
+        }
+        prefs.edit().putString("queue-arrangement", "{\"version\":1,\"extra\":[{}],\"slots\":[{}]}").apply()
+        assertTrue(prefs.hasPersistedPlaybackQueue())
+        assertTrue(PlaybackQueueStore(prefs).load().arrangement.slots.isEmpty())
+    }
+
     @Test
     fun restoredAutoCursorStaysColdUntilPlayAndStopReturnsToIdle() {
         val context = RuntimeEnvironment.getApplication()

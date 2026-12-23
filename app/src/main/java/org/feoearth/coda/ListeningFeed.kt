@@ -92,20 +92,29 @@ internal class ListeningQueueContinuation {
     private var active: Active? = null
     private var selection: Job? = null
 
-    fun reset() {
-        active?.loading?.cancel()
-        active = null
-        provider = null
+    /** A pending replacement can still fail. Keep refilling the playing feed
+     * until a new queue is actually handed to the player. */
+    fun cancelSelection() {
         revision++
-        activeMode = null
         pendingMode = null
         selection?.cancel()
         selection = null
+    }
+
+    fun reset() {
+        cancelSelection()
+        active?.loading?.cancel()
+        active = null
+        provider = null
+        activeMode = null
         sceneFailure(null)
         error = null
     }
 
-    fun start(scope: CoroutineScope, kind: ListeningFeed, session: ListeningFeedSession, play: (List<Track>) -> Set<String>) {
+    fun start(
+        scope: CoroutineScope, kind: ListeningFeed, session: ListeningFeedSession,
+        ready: suspend () -> Boolean = { true }, play: (List<Track>) -> Set<String>,
+    ) {
         val source = session.provider
         if (source != provider) reset()
         provider = source
@@ -119,6 +128,9 @@ internal class ListeningQueueContinuation {
         val state = ListeningFeedState(kind, System.currentTimeMillis() / 1000)
         selection = scope.launch {
             try {
+                // Binding belongs to this selection too. A later tap can cancel
+                // it without cancelling the shared player connection.
+                if (!ready() || request != revision || !session.valid()) return@launch
                 val page = session.feed(state, emptyList(), emptySet())
                 if (request != revision || !session.valid()) return@launch
                 if (page.tracks.isEmpty()) throw TrackUnavailable("${source.label}暂时没有推荐歌曲")

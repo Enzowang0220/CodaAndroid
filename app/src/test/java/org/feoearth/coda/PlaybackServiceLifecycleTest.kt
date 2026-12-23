@@ -12,6 +12,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.PlaybackPendingIntentBuilder
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,6 +26,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26, 35])
@@ -52,6 +62,132 @@ class PlaybackServiceLifecycleTest {
                 MediaController.releaseFuture(future)
             }
         } finally {
+            lifecycle.destroy()
+        }
+    }
+
+    @Test fun changingAccountsCancelsOnlyTheSelectedPendingPlatform() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val connection = CompletableDeferred<MediaController?>()
+        val requests = PlaybackRequests(scope, { connection.await() }, {}, { fail("retired active queue") },
+            { fail("submitted an invalidated selection") })
+        try {
+            val owner = MusicProvider.of("test-a")
+            requests.play(listOf(Track("test-a:1", "Waiting", "A")), 0, owner) { it.mediaItemFrom(0) }
+            requests.invalidate(MusicProvider.of("test-b"))
+            assertTrue(requests.pending)
+            requests.invalidate(owner)
+            assertFalse(requests.pending)
+            assertTrue(connection.isActive)
+            idleUntil { scope.coroutineContext.job.children.none() }
+        } finally {
+            scope.cancel()
+            connection.cancel()
+        }
+    }
+
+    @Test fun startingAnUncachedPlaylistSupersedesTheEncodingBeforeWaitingForRows() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val encodes = AtomicInteger()
+        var retired = false
+        var cancelledSelections = 0
+        val binding = CompletableDeferred<MediaController?>()
+        val requests = PlaybackRequests(scope, { binding.await() }, { cancelledSelections++ }, { retired = true },
+            { fail("obsolete queue reached player") })
+        try {
+            val song = Track("fixture:id", "Song", "Artist")
+            requests.play(List(512) { song }, 0) {
+                encodes.incrementAndGet()
+                entered.countDown()
+                check(release.await(8, TimeUnit.SECONDS))
+                it.mediaItemFrom(0)
+            }
+            idleUntil { entered.count == 0L }
+            assertTrue(requests.pending)
+            requests.beginSelection()
+            assertFalse(requests.pending)
+            assertEquals(2, cancelledSelections)
+            release.countDown()
+            idleUntil { scope.coroutineContext.job.children.none() }
+            assertEquals(1, encodes.get())
+            assertFalse(retired)
+            assertTrue(binding.isActive)
+        } finally {
+            release.countDown()
+            binding.cancel()
+            scope.cancel()
+        }
+    }
+
+    @Test fun latestTapWinsEvenWhenOldQueueEncodingFinishesLast() {
+        val app = RuntimeEnvironment.getApplication()
+        val lifecycle = Robolectric.buildService(PlaybackService::class.java).create()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            val self = MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+                app.packageName, Process.myPid(), Process.myUid(), 1, 1, true, Bundle.EMPTY, true,
+            )
+            val session = requireNotNull(lifecycle.get().onGetSession(self))
+            val future = MediaController.Builder(app, session.token).buildAsync()
+            try {
+                val controller = future.completed()
+                val errors = mutableListOf<String?>()
+                var selections = 0
+                var retired = 0
+                val requests = PlaybackRequests(scope, { controller }, { selections++ }, { retired++ }, { errors.add(it) })
+                val main = Looper.getMainLooper().thread
+                val onMain = AtomicBoolean()
+                val encoded = AtomicInteger()
+                val song = Track("local:content://fixture/old", "Old", "A", localUri = "content://fixture/old")
+                requests.play(List(512) { song }, 0) { track ->
+                    if (Thread.currentThread() == main) onMain.set(true)
+                    encoded.incrementAndGet()
+                    entered.countDown()
+                    check(release.await(8, TimeUnit.SECONDS))
+                    track.mediaItemFrom(42)
+                }
+                idleUntil { entered.count == 0L }
+                assertTrue(requests.pending)
+                assertEquals(1, selections)
+                assertEquals(0, retired)
+                val newer = song.copy(id = "local:content://fixture/new", title = "New", localUri = "content://fixture/new")
+                val rows = mutableListOf(newer, newer)
+                requests.play(rows, 1) { track ->
+                    if (Thread.currentThread() == main) onMain.set(true)
+                    track.mediaItemFrom(9, PlaybackIntent.Download, "offline")
+                }
+                rows.clear()
+                idleUntil { !requests.pending && session.player.mediaItemCount == 2 }
+                release.countDown()
+                idleUntil { scope.coroutineContext.job.children.none() }
+                assertEquals(2, selections)
+                assertEquals(1, retired)
+                assertEquals(1, encoded.get())
+                assertFalse(onMain.get())
+                assertEquals(listOf<String?>(null), errors)
+                assertEquals(2, session.player.mediaItemCount)
+                val slot = session.player.getMediaItemAt(1).toQueueSlot()
+                assertEquals(newer.id, slot.track.id)
+                assertEquals(9L, slot.source)
+                assertEquals("offline", slot.offlineScope)
+                assertNotEquals(slot.id, session.player.getMediaItemAt(0).queueSlotId())
+
+                requests.play(listOf(song), 0) { error("invalid test row") }
+                idleUntil { !requests.pending }
+                assertEquals(3, selections)
+                assertEquals(1, retired)
+                assertEquals("播放队列加载失败", errors.last())
+                assertEquals(2, session.player.mediaItemCount)
+            } finally {
+                MediaController.releaseFuture(future)
+            }
+        } finally {
+            release.countDown()
+            scope.cancel()
             lifecycle.destroy()
         }
     }

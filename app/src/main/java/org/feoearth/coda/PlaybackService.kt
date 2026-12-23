@@ -59,6 +59,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -163,7 +164,7 @@ internal fun MediaItem.localSlot(): QueueSlot? {
     (localConfiguration?.tag as? QueueSlot)?.let { return it }
     val slot = queueSlotId() ?: return null
     if (mediaId != "$CAR_QUEUE/$slot") return null
-    return PlayerQueue.state.value.slots.firstOrNull { it.id == slot }
+    return PlayerQueue.state.value.slot(slot)
 }
 
 internal fun MediaItem.track(): Track? = localSlot()?.track
@@ -2126,17 +2127,34 @@ class PlaybackService : MediaLibraryService() {
             if (accessFor(mediaSession, controller) != MediaAccess.App) {
                 return Futures.immediateFailedFuture(SecurityException("仅应用内可编辑队列"))
             }
-            val knownSlots = (0 until player.mediaItemCount).mapTo(hashSetOf()) { player.getMediaItemAt(it).queueSlotId() }
+            // Snapshot player-owned data on its looper. JSON, local lookup and building
+            // per-occurrence metadata must not block audio events or the UI thread.
+            val existing = queue.capture().arrangement.slots
+            val incoming = mediaItems.toList()
             return playbackScope.mediaFuture {
-                val requested = mediaItems.mapNotNull { item -> item.track()?.let { item to it } }
-                val tracks = withContext(Dispatchers.IO) { localMusic.resolve(requested.map { it.second }) }
-                requested.mapIndexed { index, (item, _) ->
-                    val track = tracks[index]
-                    val slot = item.queueSlotId()?.takeIf { HandoffCodec.uuid(it) && knownSlots.add(it) }
-                    track.mediaItem(PlaybackAttempt.Official, item.mediaMetadata.extras?.getLong(PLAYBACK_SOURCE_ID) ?: 0,
-                        item.playbackIntent(), slot ?: QueueSlot.newId(), item.mediaMetadata.extras?.getString(OFFLINE_SCOPE_KEY),
-                        item.radioState())
-                }.toMutableList()
+                withContext(Dispatchers.Default) {
+                    val knownSlots = existing.mapTo(HashSet(existing.size + incoming.size), QueueSlot::id)
+                    val requests = ArrayList<MediaItem>(incoming.size)
+                    val tracks = ArrayList<Track>(incoming.size)
+                    for (item in incoming) {
+                        ensureActive()
+                        val track = item.track() ?: continue
+                        requests.add(item)
+                        tracks.add(track)
+                    }
+                    val resolved = if (tracks.any { it.localUri != null }) {
+                        withContext(Dispatchers.IO) { localMusic.resolve(tracks) }
+                    } else tracks
+                    MutableList(requests.size) { index ->
+                        ensureActive()
+                        val item = requests[index]
+                        val slot = item.queueSlotId()?.takeIf { HandoffCodec.uuid(it) && knownSlots.add(it) }
+                        val extras = item.mediaMetadata.extras
+                        resolved[index].mediaItem(PlaybackAttempt.Official, extras?.getLong(PLAYBACK_SOURCE_ID) ?: 0,
+                            item.playbackIntent(), slot ?: QueueSlot.newId(), extras?.getString(OFFLINE_SCOPE_KEY),
+                            item.radioState())
+                    }
+                }
             }
         }
     }

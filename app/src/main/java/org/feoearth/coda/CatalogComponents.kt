@@ -85,7 +85,8 @@ private fun homePlayCount(count: Long): String = if (Locale.getDefault().languag
 @Composable
 internal fun CatalogSectionHeader(title: String, modifier: Modifier = Modifier, open: (() -> Unit)? = null) {
     Row(
-        modifier.then(if (open == null) Modifier else Modifier.clickable(onClick = open)).heightIn(min = 44.dp),
+        modifier.then(if (open == null) Modifier else Modifier.clickable(null, pressIndication(PressFeedback.Header),
+            role = Role.Button, onClick = open)).heightIn(min = 44.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -154,10 +155,12 @@ internal fun CatalogCoverCard(
     }
     val coverTrack = remember(visibleEntry) { visibleEntry.displayTrack() }
     val visibleSubtitle = remember(subtitle) { subtitle.safeDisplayText().orEmpty() }
+    val card = pressIndication(PressFeedback.Card)
+    val bounds = if (homeStyle) modifier else modifier.clip(RoundedCornerShape(8.dp))
     Column(
-        if (homeStyle) modifier.homeCardClick { open(entry) }
-        else modifier.clip(RoundedCornerShape(8.dp)).then(if (showVersions == null) Modifier.clickable { open(entry) }
-            else Modifier.combinedClickable(onClick = { open(entry) }, onLongClickLabel = "跨平台版本", onLongClick = showVersions)),
+        if (showVersions == null || homeStyle) bounds.clickable(null, card, role = Role.Button) { open(entry) }
+        else bounds.combinedClickable(null, card, onClick = { open(entry) }, role = Role.Button,
+            onLongClickLabel = "跨平台版本", onLongClick = showVersions),
         horizontalAlignment = if (artist) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f)) {

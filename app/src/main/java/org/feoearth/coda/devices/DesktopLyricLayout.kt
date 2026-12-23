@@ -55,11 +55,16 @@ internal class DesktopLyricLayout(
     fun prepare(text: DesktopLyricText): Block {
         val timed = text.timed?.takeIf { style.karaoke && it.text.length <= 512 &&
             it.syllables.size <= 512 && it.romanizationSyllables.size <= 512 }
-        val main = paragraph(text.original, font, true, timed)
+        val annotations = (if (text.translation != null) 1 else 0) + (if (text.reading != null) 1 else 0)
+        val minimumExtra = with(density) { 10.sp.toPx() } * 1.3f + gap
+        val mainRoom = height - 2 * vertical - if (style.adaptive) (minimumExtra * annotations).roundToInt() else 0
+        val main = paragraph(text.original, font, true, timed, mainRoom)
         var room = height - main.layout.size.height - 2 * vertical
         fun extra(value: String?, ratio: Float, line: LyricLine? = null): Paragraph? {
             if (value == null || room <= gap) return null
-            val row = paragraph(value, font * ratio, false, line)
+            val size = main.pixels * ratio
+            val readable = if (style.adaptive) maxOf(size, with(density) { 10.sp.toPx() }) else size
+            val row = paragraph(value, readable, false, line, room - gap)
             val needed = row.layout.size.height + gap
             if (needed > room) return null
             room -= needed
@@ -74,10 +79,11 @@ internal class DesktopLyricLayout(
         return Block(main, top, bottom)
     }
 
-    private fun paragraph(value: String, pixels: Float, main: Boolean, timed: LyricLine?): Paragraph {
+    private fun paragraph(value: String, maximum: Float, main: Boolean, timed: LyricLine?, room: Int): Paragraph {
         val font = style.font
-        val layout = measurer.measure(
-            text = value.take(512),
+        val content = value.take(512)
+        fun measure(pixels: Float) = measurer.measure(
+            text = content,
             style = TextStyle(
                 textAlign = TextAlign.Center,
                 fontSize = with(density) { pixels.toSp() },
@@ -87,14 +93,41 @@ internal class DesktopLyricLayout(
             ),
             overflow = TextOverflow.Ellipsis, maxLines = if (main) 2 else 1, constraints = available,
         )
+        // Older Android text layout can report a clipped line as fitting the constraints.
+        fun TextLayoutResult.fits() = size.height <= room && !hasVisualOverflow &&
+            (0 until lineCount).all { !isLineEllipsized(it) && getLineRight(it) - getLineLeft(it) <= available.maxWidth + .5f }
+
+        var pixels = maximum
+        var layout = measure(maximum)
+        // Usually just one measurement. Only search on overflow, and never build glyph
+        // textures for trial sizes. The surface itself remains fixed across sentences.
+        if (style.adaptive && !layout.fits()) {
+            val minimum = with(density) { (if (main) 12 else 10).sp.toPx() }.coerceAtMost(maximum)
+            if (minimum < maximum) {
+                pixels = minimum
+                layout = measure(minimum)
+                if (layout.fits()) {
+                    var upper = maximum
+                    for (trial in 1..6) {
+                        if (upper - pixels <= dp * .5f) break
+                        val candidate = (pixels + upper) * .5f
+                        val measured = measure(candidate)
+                        if (measured.fits()) {
+                            pixels = candidate
+                            layout = measured
+                        } else upper = candidate
+                    }
+                }
+            }
+        }
         val end = layout.getLineEnd(layout.lineCount - 1, visibleEnd = true)
         val visible = if (timed == null) emptyList() else KaraokeTiming.glyphs(timed, reading = !main, visibleEnd = end)
         val renderer = if (visible.isEmpty()) null else KaraokeRenderer.create(layout, visible, pixels)
-        return Paragraph(layout, if (main) Color.White else Color.White.copy(alpha = .82f), renderer, visible)
+        return Paragraph(layout, pixels, if (main) Color.White else Color.White.copy(alpha = .82f), renderer, visible)
     }
 
     internal class Paragraph(
-        val layout: TextLayoutResult, val color: Color, val renderer: KaraokeRenderer?,
+        val layout: TextLayoutResult, val pixels: Float, val color: Color, val renderer: KaraokeRenderer?,
         private val timings: List<KaraokeGlyphTiming>,
     ) {
         /** Sleep through rests, including long gaps inside one timed sentence. */
@@ -111,7 +144,7 @@ internal class DesktopLyricLayout(
     }
 
     inner class Block internal constructor(
-        private val main: Paragraph, private val top: Paragraph?, private val bottom: Paragraph?,
+        val main: Paragraph, val top: Paragraph?, val bottom: Paragraph?,
     ) {
         private val above = top?.let { gap + it.layout.size.height } ?: 0
         private val below = bottom?.let { gap + it.layout.size.height } ?: 0

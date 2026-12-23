@@ -52,8 +52,11 @@ class AggregateSearchTest {
             SearchGroups.Hit(MusicProvider.QQ, song(id = "qq:free"), 3),
             SearchGroups.Hit(MusicProvider.Netease, song(id = "other", title = "其他"), 1),
         ))
-        assertEquals(listOf("qq:free", "other"), groups.results.map { it.first.id })
+        val initial = groups.results
+        assertEquals(listOf("qq:free", "other"), initial.map { it.first.id })
         groups.append(listOf(SearchGroups.Hit(MusicProvider.Kugou, song(id = "kugou:late"), 0)))
+        assertEquals(listOf("qq:free", "paid"), initial.first().second.map { it.id })
+        org.junit.Assert.assertSame(initial[1], groups.results[1])
         assertEquals("qq:free", groups.results.first().first.id)
         assertEquals(listOf("qq:free", "paid", "kugou:late"), groups.results.first().second.map { it.id })
     }

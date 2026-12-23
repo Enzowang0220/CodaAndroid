@@ -23,8 +23,10 @@ internal data class SourceLinkConfig(
     private val pac: String?,
     private val privateDns: Boolean = false,
     private val privateServer: String? = null,
+    private val gateway: InetAddress? = null,
 ) {
     val hasProxy get() = port != null
+    val viaGateway get() = gateway != null && !hasProxy
     override fun toString() = "SourceLinkConfig"
 }
 
@@ -34,7 +36,9 @@ internal data class SourceLinkId(
     val proxy: InetSocketAddress?,
     val vpnProxy: Boolean,
     val config: SourceLinkConfig? = null,
-)
+) {
+    val viaGateway get() = !vpn && proxy == null && config?.viaGateway == true
+}
 
 internal interface SourceLink {
     val id: SourceLinkId
@@ -163,25 +167,26 @@ internal class SourceRoutes(
         override fun lookup(hostname: String): List<InetAddress> {
             val answers = resolve(hostname, DnsStep.System)
             val options = NetworkSettings.current
-            if (answers.isEmpty() || !answers.all(SourceAddresses::synthetic))
-                return PluginRouting.addresses(hostname, answers)
+            val candidates = SourceAddresses.syntheticCandidates(answers)
+                ?: return PluginRouting.addresses(hostname, answers)
             // A stale process DNS cache can outlive a VPN. Retry only via the
             // SAME current default network, never an underlying Wi-Fi/cellular link.
             if (!options.fakeIp) throw PluginDnsBlocked(true, "Fake-IP 兼容已关闭")
             if (!SourceAddresses.domain(hostname)) throw PluginDnsBlocked(true)
             val link = current() ?: throw PluginDnsBlocked(true)
-            val fresh = if (options.systemDns) answers else resolve(hostname, DnsStep.ActiveNetwork, link)
-            if (fresh.isEmpty() || !fresh.all(SourceAddresses::synthetic))
-                return PluginRouting.addresses(hostname, fresh)
+            val fresh = if (options.systemDns) candidates else {
+                val confirmed = resolve(hostname, DnsStep.ActiveNetwork, link)
+                SourceAddresses.syntheticCandidates(confirmed) ?: return PluginRouting.addresses(hostname, confirmed)
+            }
             if (!secure) throw PluginDnsBlocked(true, "Fake-IP 仅支持 HTTPS，请使用真实 DNS")
             val approved = !options.direct && approved(link)
-            if (!approved && !link.id.vpn) {
+            if (!approved && !link.id.vpn && !link.id.viaGateway) {
                 if (link.id.proxy != null) throw PluginDnsBlocked(true, "请在「设置 → 网络」中确认当前系统代理")
                 throw PluginDnsBlocked(true)
             }
             return fresh.distinct().filter { approved || link.routes(it) }
                 .map { InetAddress.getByAddress(hostname, it.address) }
-                .ifEmpty { throw PluginDnsBlocked(true, "当前 VPN 没有接管 Fake-IP 路由") }
+                .ifEmpty { throw PluginDnsBlocked(true, "当前网络未提供可用的 Fake-IP 路由") }
         }
     }
 
@@ -197,16 +202,16 @@ internal class SourceRoutes(
         val ticket = synchronized(lock) { generation }
         val link = current() ?: throw PluginDnsBlocked(true)
         when (proxy.type()) {
-            Proxy.Type.DIRECT -> if (!link.id.vpn || !link.routes(address))
-                throw PluginDnsBlocked(true, "当前 VPN 没有接管 Fake-IP 路由")
+            Proxy.Type.DIRECT -> if (!(link.id.vpn || link.id.viaGateway) || !link.routes(address))
+                throw PluginDnsBlocked(true, "当前网络未提供可用的 Fake-IP 路由")
             Proxy.Type.HTTP -> if (NetworkSettings.current.direct || !approved(link) || !matches(proxy, link.id.proxy))
                 throw PluginDnsBlocked(true, "请在「设置 → 网络」中确认当前系统代理")
             else -> throw PluginTunnelFailure(PluginTunnelKind.Unsupported)
         }
-        // A numeric URL, stale DNS record or mixed private answer cannot use
-        // this route even when the OS happens to be running a VPN.
+        // Reapply the same filter before TCP. Never dial an IPv6 companion
+        // or a stale mapping even if the route is still present.
         val resolved = resolve(host, DnsStep.FakeIpBinding, link)
-        if (address !in resolved || !resolved.all(SourceAddresses::synthetic)) throw PluginDnsBlocked(true)
+        if (SourceAddresses.syntheticCandidates(resolved)?.contains(address) != true) throw PluginDnsBlocked(true)
         link.bind(socket)
         val now = current()
         synchronized(lock) {

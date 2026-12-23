@@ -59,7 +59,8 @@ internal class SystemMediaPublisher(
                 Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
                 Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
                 Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED,
-                Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAYER_ERROR)) refresh()
+                Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_IS_PLAYING_CHANGED,
+                Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_PLAYER_ERROR)) refresh()
     }
 
     override fun onSharedPreferenceChanged(preferences: SharedPreferences, key: String?) {
@@ -111,7 +112,8 @@ internal class SystemMediaPublisher(
         val track = player.currentMediaItem?.track()?.takeUnless { it.privateCloud && player.playbackState == Player.STATE_IDLE }
         return WidgetPlayback(track, player.showPauseButton(), player.contentPosition,
             player.duration.takeIf { it > 0 } ?: track?.duration ?: 0L, buttons(),
-            PlaybackOutput.devices.value.joinToString("、") { it.name })
+            PlaybackOutput.devices.value.joinToString("、") { it.name },
+            realtime = player.isPlaying && player.playbackParameters.speed == 1f)
     }
 
     fun close() {

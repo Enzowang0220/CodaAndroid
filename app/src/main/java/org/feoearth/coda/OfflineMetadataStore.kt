@@ -8,7 +8,6 @@ import coil3.imageLoader
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -118,20 +117,20 @@ internal class OfflineMetadataStore internal constructor(
     }
 
     /**
-     * Lock-free O(1) UI-thread fast path once the artwork index is warm. During initial background
-     * indexing, a miss checks only its candidate file so persisted artwork remains immediately usable.
+     * Warm misses need no file access. Hits and cold lookups verify the file on disk,
+     * so callers on the main thread use peekIndexedArtworkFile first and verify on IO.
      */
     fun artworkFile(artworkUrl: String?): File? {
-        val name = artworkFileNameForUrl(artworkUrl) ?: return null
+        if (artworkUrl.isNullOrBlank()) return null
         ensureArtworkIndex()
+        val indexed = artworkIndexReady
+        if (indexed && presentArtworkNames.isEmpty()) return null
+        val name = artworkFileNameForUrl(artworkUrl) ?: return null
+        val known = name in presentArtworkNames
+        if (indexed && !known) return null
         val file = File(artworkDir, name)
-        if (name !in presentArtworkNames) {
-            // While the background index is warming, check only this candidate so persisted artwork
-            // remains usable without making a full directory scan on the caller (often Compose).
-            if (artworkIndexReady || !file.isFile) return null
-            presentArtworkNames.add(name)
-        }
         if (!file.isFile) {
+            if (!known) return null
             synchronized(this) {
                 if (!file.isFile) {
                     presentArtworkNames.remove(name)
@@ -140,6 +139,7 @@ internal class OfflineMetadataStore internal constructor(
                 }
             }
         }
+        if (!known) presentArtworkNames.add(name)
         val length = file.length()
         if (length !in 1..MAX_ARTWORK_BYTES) {
             synchronized(this) {
@@ -157,7 +157,7 @@ internal class OfflineMetadataStore internal constructor(
     val isArtworkIndexReady: Boolean get() = artworkIndexReady
 
     fun peekIndexedArtworkFile(artworkUrl: String?): File? {
-        if (!artworkIndexReady) return null
+        if (!artworkIndexReady || presentArtworkNames.isEmpty()) return null
         val name = artworkFileNameForUrl(artworkUrl) ?: return null
         return if (name in presentArtworkNames) File(artworkDir, name) else null
     }
@@ -173,8 +173,9 @@ internal class OfflineMetadataStore internal constructor(
             context.imageLoader.diskCache?.openSnapshot(url)?.use { snapshot ->
                 val data = snapshot.data.toFile()
                 if (data.isFile && data.length() in 1..MAX_ARTWORK_BYTES) {
-                    val cachedBytes = data.readBytes()
-                    if (isValidImageBytes(cachedBytes)) return saveArtwork(url, cachedBytes)
+                    data.inputStream().use { input ->
+                        saveArtwork(url, input, data.length())?.let { return it }
+                    }
                 }
             }
         }
@@ -188,11 +189,54 @@ internal class OfflineMetadataStore internal constructor(
                     return@use null
                 }
                 val body = response.body ?: return@use null
-                val bytes = body.byteStream().use { readBoundedArtwork(it, body.contentLength()) }
-                    ?: return@use null
-                if (bytes.isNotEmpty() && isValidImageBytes(bytes)) saveArtwork(url, bytes) else null
+                body.byteStream().use { saveArtwork(url, it, body.contentLength()) }
             }
         }.getOrNull()
+    }
+
+    /** Network and Coil snapshots can be several MiB each. Stream into the
+     * same filesystem without holding the metadata lock or publishing partial files.
+     * GC sweeps the artwork directory, so stage in its parent until the final move. */
+    internal fun saveArtwork(artworkUrl: String, input: InputStream, declaredLength: Long): File? {
+        if (declaredLength == 0L || declaredLength > MAX_ARTWORK_BYTES) return null
+        val target = artworkFileForUrl(artworkUrl) ?: return null
+        rootDir.mkdirs()
+        val temp = File.createTempFile("meta-", ".tmp", rootDir)
+        try {
+            val buffer = ByteArray(16 * 1024)
+            val header = ByteArray(64)
+            var total = 0
+            temp.outputStream().use { output ->
+                while (true) {
+                    var count = input.read(buffer, 0, minOf(buffer.size, MAX_ARTWORK_BYTES - total + 1))
+                    if (count < 0) break
+                    if (count == 0) {
+                        val one = input.read()
+                        if (one < 0) break
+                        buffer[0] = one.toByte()
+                        count = 1
+                    }
+                    if (count > MAX_ARTWORK_BYTES - total) return null
+                    if (total < header.size) {
+                        buffer.copyInto(header, total, 0, minOf(count, header.size - total))
+                        if (total + count >= header.size && !isValidImageBytes(header)) return null
+                    }
+                    output.write(buffer, 0, count)
+                    total += count
+                }
+            }
+            if (declaredLength >= 0L && total.toLong() != declaredLength) return null
+            if (total < header.size && !isValidImageBytes(header.copyOf(total))) return null
+            synchronized(this) {
+                ensureArtworkIndex()
+                OfflineStore.moveAtomically(temp, target)
+                presentArtworkNames.add(target.name)
+                invalidateBytesSnapshot()
+            }
+            return target
+        } finally {
+            temp.delete()
+        }
     }
 
     @Synchronized
@@ -278,7 +322,7 @@ internal class OfflineMetadataStore internal constructor(
         private val ARTWORK_INDEX_EXECUTOR = Executors.newSingleThreadExecutor { task ->
             Thread(task, "coda-offline-artwork-index").apply { isDaemon = true }
         }
-        private val urlFileNameCache = FastLruCache<String, String>(1024)
+        private val urlFileNameCache = FastLruCache<String, String>(1024, clearOnLowMemory = true)
         @Volatile
         private var instance: OfflineMetadataStore? = null
 
@@ -346,31 +390,6 @@ internal class OfflineMetadataStore internal constructor(
             val head = String(bytes, 0, minOf(bytes.size, 64), Charsets.UTF_8).trimStart().lowercase(Locale.ROOT)
             return head.startsWith("<html") || head.startsWith("<!doctype") || head.startsWith("<?xml") ||
                 (head.startsWith("{") && head.contains("\""))
-        }
-
-        internal fun readBoundedArtwork(input: InputStream, declaredLength: Long): ByteArray? {
-            if (declaredLength > MAX_ARTWORK_BYTES) return null
-            val initialCapacity = declaredLength.takeIf { it > 0L }?.toInt()?.coerceAtMost(64 * 1024) ?: 8 * 1024
-            val output = ByteArrayOutputStream(initialCapacity.coerceAtMost(MAX_ARTWORK_BYTES))
-            val buffer = ByteArray(16 * 1024)
-            var total = 0
-            while (true) {
-                val remainingWithProbe = MAX_ARTWORK_BYTES - total + 1
-                val count = input.read(buffer, 0, minOf(buffer.size, remainingWithProbe))
-                if (count < 0) break
-                if (count == 0) {
-                    val one = input.read()
-                    if (one < 0) break
-                    if (total == MAX_ARTWORK_BYTES) return null
-                    output.write(one)
-                    total++
-                    continue
-                }
-                if (count > MAX_ARTWORK_BYTES - total) return null
-                output.write(buffer, 0, count)
-                total += count
-            }
-            return output.toByteArray()
         }
 
         private fun defaultHttpClient(): OkHttpClient = SharedHttp.imageClient.newBuilder()

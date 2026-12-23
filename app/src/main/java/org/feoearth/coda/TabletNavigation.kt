@@ -4,8 +4,7 @@ package org.feoearth.coda
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
@@ -13,7 +12,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -29,21 +27,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.graphics.drawable.toBitmap
-import kotlin.math.roundToInt
 
 @Composable
 internal fun TabletTopBar(
@@ -52,23 +49,35 @@ internal fun TabletTopBar(
 ) {
     Row(modifier.fillMaxWidth().padding(horizontal = TabletSideInset).padding(top = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        val duration = if (LocalReducedMotion.current) 0 else 165
+        val reduced = LocalReducedMotion.current
         AnimatedContent(canGoBack, transitionSpec = {
-            (fadeIn(tween(duration)) togetherWith fadeOut(tween(duration))).using(null)
+            (topActionEnter(reduced, if (targetState) .90f else .95f) togetherWith
+                topActionExit(reduced, if (initialState) .90f else .95f)).using(null)
         }, contentAlignment = Alignment.CenterStart, label = "Navigation action") { back ->
-            if (back) TabletBackButton(onBack) else AccountSwitcherPill(model, onSettings)
+            Box(if (back == canGoBack) Modifier else Modifier.inactivePage()) {
+                if (back) TabletBackButton(onBack) else AccountSwitcherPill(model, onSettings)
+            }
         }
         Spacer(Modifier.weight(1f))
-        if (page != null) {
-            val icon = when {
-                !showingFlow -> PlayerIcons.CoverFlow
-                page is CoverFlowPage.Songs -> PlayerIcons.TrackList
-                else -> PlayerIcons.Grid
-            }
-            FloatingGlassSurface(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = toggle)) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Crossfade(icon, animationSpec = tween(duration), label = "Browse style") { glyph ->
-                        Icon(glyph, stringResource(if (showingFlow) R.string.nav_standard_style else R.string.nav_cover_flow), Modifier.size(18.dp))
+        val style = when {
+            page == null -> null
+            !showingFlow -> PlayerIcons.CoverFlow
+            page is CoverFlowPage.Songs -> PlayerIcons.TrackList
+            else -> PlayerIcons.Grid
+        }
+        AnimatedContent(style, contentKey = { it != null }, transitionSpec = {
+            (topActionEnter(reduced) togetherWith topActionExit(reduced)).using(null)
+        }, label = "Browse style action") { icon ->
+            if (icon != null) {
+                val label = stringResource(if (showingFlow) R.string.nav_standard_style else R.string.nav_cover_flow)
+                val action = if (page == null) Modifier.inactivePage() else Modifier
+                    .clickable(null, pressIndication(PressFeedback.Action), role = Role.Button, onClick = toggle)
+                    .semantics { contentDescription = label }
+                FloatingGlassSurface(Modifier.size(44.dp).clip(CircleShape).then(action)) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Crossfade(icon, animationSpec = if (reduced) snap() else tween(165), label = "Browse style") { glyph ->
+                            Icon(glyph, null, Modifier.size(18.dp))
+                        }
                     }
                 }
             }
@@ -81,7 +90,8 @@ internal fun TabletTopBar(
 
 @Composable
 internal fun TabletBackButton(back: () -> Unit, modifier: Modifier = Modifier, label: String = stringResource(R.string.nav_back)) {
-    FloatingGlassSurface(modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = back)) {
+    FloatingGlassSurface(modifier.size(44.dp).clip(CircleShape)
+        .clickable(null, pressIndication(PressFeedback.Action), role = Role.Button, onClick = back)) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, label, Modifier.size(25.dp))
         }
@@ -127,36 +137,30 @@ private fun LandscapeShortcutGroup(
 ) {
     val index = items.indexOf(selected)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val position = rememberRailPosition(index.coerceAtLeast(0).toFloat(), items.size)
-    val select by rememberUpdatedState(onSelect)
-    val current by rememberUpdatedState(selected)
+    val motion = rememberShortcutMotion(index, items.size)
+    val position = motion.position
+    val reduced = LocalReducedMotion.current
     FloatingGlassSurface(Modifier.height(LandscapeChromeMetrics.barHeight), sampleSurface = true) {
-        Box(Modifier.padding(4.dp).pointerInput(items, rtl) {
-            detectHorizontalDragGestures(
-                onDragCancel = { position.release() },
-                onDragEnd = {
-                    val target = items[position.value.roundToInt().coerceIn(items.indices)]
-                    position.release()
-                    if (target != current) select(target)
-                },
-            ) { change, _ ->
-                change.consume()
-                position.finger = railPosition(change.position.x, size.width, items.size, rtl)
-            }
-        }) {
-            if (index >= 0 || position.dragging) {
-                CompatibleGlassSurface(Modifier.size(metrics.cell, 44.dp).offset {
-                    IntOffset((metrics.cell.toPx() * position.value).roundToInt(), 0)
-                }, role = GlassRole.Selection, scene = inlineGlassScene, dragging = { position.dragging })
+        val gesture = Modifier.railDrag(position, rtl, items.size, hold = motion::hold) { next ->
+            if (next != index) onSelect(items[next])
+        }
+        Box(Modifier.padding(4.dp).then(gesture)) {
+            if (index >= 0 || motion.visible) {
+                CompatibleGlassSurface(Modifier.size(metrics.cell, 44.dp).shortcutLens(motion, metrics.cell, items.size, rtl),
+                    role = GlassRole.Selection, scene = inlineGlassScene)
             }
             Row(Modifier.selectableGroup()) {
                 items.forEach { item ->
                     Box(Modifier.size(metrics.cell, 44.dp).clip(CircleShape)
-                        .selectable(item == selected, role = Role.Tab, onClick = { onSelect(item) }),
+                        .selectable(item == selected, interactionSource = null, indication = pressIndication(PressFeedback.Action),
+                            role = Role.Tab, onClick = { motion.tapped(); onSelect(item) }),
                         contentAlignment = Alignment.Center) {
+                        val tint by animateColorAsState(
+                            if (item == selected) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            if (reduced) snap() else tween(150, easing = CodaEaseOut), label = "Shortcut tint")
                         Icon(item.icon, stringResource(item.title),
                             Modifier.size(if (item == LandscapeShortcut.Library) metrics.icon + 3.dp else metrics.icon),
-                            tint = if (item == selected) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                            tint = tint)
                     }
                 }
             }
@@ -181,7 +185,8 @@ private fun AccountSwitcherPill(model: CodaModel, onSettings: (SettingsPage) -> 
     }
     Box {
         FloatingGlassSurface(Modifier.height(44.dp).clip(CircleShape)
-            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.nav_choose_account)) { expanded = true }) {
+            .clickable(null, pressIndication(PressFeedback.Action), role = Role.Button,
+                onClickLabel = stringResource(R.string.nav_choose_account)) { expanded = true }) {
             Row(Modifier.fillMaxHeight().padding(start = 8.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PadCodaLogo(Modifier.size(30.dp))

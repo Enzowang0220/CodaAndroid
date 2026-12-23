@@ -5,13 +5,7 @@ import androidx.compose.ui.res.stringResource
 import org.feoearth.coda.transfer.LocalTransferBack
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -96,7 +89,7 @@ internal fun SettingsNavigator(
                     val visible = destination == shown
                     val title = destination.displayTitle()
                     val semantics = if (visible) Modifier.semantics { paneTitle = title }
-                        else Modifier.clearAndSetSemantics {}
+                        else Modifier.inactivePage()
                     val bodyInsets = if (wide) Modifier else Modifier.imePadding()
                     destinationContent(destination, semantics.background(background).then(bodyInsets), if (split) 28.dp else if (wide) 24.dp else 20.dp)
                 }
@@ -105,15 +98,10 @@ internal fun SettingsNavigator(
                 Box(body) { renderPage(shown) }
             } else {
                 AnimatedContent(shown, body, transitionSpec = {
-                    if (split && targetState.parent == null && initialState.parent == null) {
-                        fadeIn(tween(160)) togetherWith fadeOut(tween(115))
-                    } else if (targetState != backPage(initialState) && initialState != SettingsPage.PluginCatalog && initialState != SettingsPage.PluginReview) {
-                        slideInHorizontally(tween(265)) { it * direction } togetherWith
-                            slideOutHorizontally(tween(265)) { -it * direction / 4 }
-                    } else {
-                        (slideInHorizontally(tween(245)) { -it * direction / 4 } togetherWith
-                            slideOutHorizontally(tween(245)) { it * direction }).apply { targetContentZIndex = -1f }
-                    }
+                    pageTransition(direction,
+                        forward = targetState != backPage(initialState) &&
+                            initialState != SettingsPage.PluginCatalog && initialState != SettingsPage.PluginReview,
+                        replace = split && targetState.parent == null && initialState.parent == null)
                 }, label = "Settings navigation") { renderPage(it) }
             }
         }

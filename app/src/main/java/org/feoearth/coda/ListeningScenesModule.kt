@@ -12,14 +12,10 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.util.LruCache
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -39,7 +35,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -239,20 +234,15 @@ private fun ListeningModeCard(scene: ListeningScene, side: Dp, scale: Float, loa
     val artwork by produceState<ListeningModeArtwork.Artwork?>(null, scene.mode) {
         value = withContext(Dispatchers.Default) { ListeningModeArtwork.load(context, scene.mode) }
     }
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val motion = !LocalReducedMotion.current
-    val press by animateFloatAsState(if (pressed && motion) .97f else 1f,
-        if (motion) CodaMotion.press else snap(), label = "Scene press")
     val shape = ContinuousArtworkShape(18.dp)
     val fallback = remember(scene.mode) { Color(ListeningMood.of(scene.mode).palette.first() or 0xff000000.toInt()) }
     val titleStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = (14f * scale / LocalDensity.current.fontScale).sp,
         fontWeight = FontWeight.SemiBold, shadow = Shadow(Color.Black.copy(alpha = .25f), Offset(0f, 1f), 3f))
-    Box(Modifier.size(side).alpha(if (enabled) 1f else .55f).graphicsLayer { scaleX = press; scaleY = press }
-        .clip(shape).background(fallback).border(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .08f), shape)
+    Box(Modifier.size(side).alpha(if (enabled) 1f else .55f)
         .semantics { selected = current }
-        .clickable(interactionSource = interaction, indication = null, enabled = enabled && !loading,
-            onClickLabel = stringResource(R.string.home_scenes_play), role = Role.Button, onClick = onClick)) {
+        .clickable(null, pressIndication(PressFeedback.Card), enabled = enabled && !loading,
+            onClickLabel = stringResource(R.string.home_scenes_play), role = Role.Button, onClick = onClick)
+        .clip(shape).background(fallback).border(.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .08f), shape)) {
         artwork?.let { card ->
             Image(card.backdrop.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
             card.icon?.let { bitmap ->

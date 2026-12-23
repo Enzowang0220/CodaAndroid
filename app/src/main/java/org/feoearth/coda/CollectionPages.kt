@@ -3,10 +3,6 @@ package org.feoearth.coda
 
 import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,7 +29,6 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -455,9 +450,9 @@ internal fun DetailPrimaryButton(
     val foreground = if (dark) Color.Black else Color.White
     val background = if (dark) Color.White else Color.Black
     Row(
-        modifier.heightIn(min = 56.dp).clip(CircleShape)
-            .background(background.copy(alpha = if (enabled) 1f else .35f))
-            .clickable(enabled = enabled, role = Role.Button, onClick = action)
+        modifier.heightIn(min = 56.dp)
+            .clickable(null, pressIndication(PressFeedback.Card), enabled = enabled, role = Role.Button, onClick = action)
+            .clip(CircleShape).background(background.copy(alpha = if (enabled) 1f else .35f))
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
@@ -475,21 +470,16 @@ internal fun DetailIconButton(
 ) {
     val colors = MaterialTheme.colorScheme
     val view = LocalView.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val reduced = LocalReducedMotion.current
-    val scale by animateFloatAsState(if (pressed && !reduced) .94f else 1f,
-        if (reduced) snap() else CodaMotion.press, label = "Detail press")
     val target = Modifier.size(56.dp).clip(CircleShape).semantics {
         contentDescription = label
         if (pending) stateDescription = "正在更新"
-    }.clickable(interactionSource = interaction, indication = ripple(), enabled = enabled && !pending, role = Role.Button) {
+    }.clickable(null, pressIndication(PressFeedback.Action), enabled = enabled && !pending, role = Role.Button) {
         if (checked != null) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         action()
     }
     val glyph: @Composable BoxScope.() -> Unit = {
         val tint = colors.onBackground.copy(alpha = if (!available) .42f else if (pending) .65f else 1f)
-        val size = Modifier.align(Alignment.Center).size(24.dp).graphicsLayer { scaleX = scale; scaleY = scale }
+        val size = Modifier.align(Alignment.Center).size(24.dp)
         if (checked == null) Icon(icon, null, size, tint = tint)
         else FavoriteGlyph(checked, tint, size, selectedIcon = icon)
         if (pending) {

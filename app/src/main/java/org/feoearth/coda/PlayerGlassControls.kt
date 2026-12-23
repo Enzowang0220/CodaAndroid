@@ -58,23 +58,15 @@ internal fun PlayerAction(
     content: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
     val focused by interaction.collectIsFocusedAsState()
     val reduced = LocalReducedMotion.current
-    val scale = animateFloatAsState(if (pressed && !reduced) .95f else 1f,
-        if (reduced) snap() else CodaMotion.press, label = "Player action press")
     val alpha = animateFloatAsState(if (selected) .16f else 0f,
-        if (reduced) snap() else tween(200), label = "Player action selection")
+        if (reduced) snap() else tween(200, easing = CodaEaseInOut), label = "Player action selection")
     val shape = remember { ContinuousArtworkShape(10.dp) }
     Box(modifier.size(PlayerMetadataPlan.ActionSize).semantics { if (selected) this.selected = true }
-        .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        .clickable(interaction, pressIndication(PressFeedback.Action, tint), enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center) {
         Box(Modifier.size(38.dp)
-            .graphicsLayer {
-                val s = scale.value
-                scaleX = s
-                scaleY = s
-            }
             .clip(shape)
             .drawBehind {
                 val a = alpha.value

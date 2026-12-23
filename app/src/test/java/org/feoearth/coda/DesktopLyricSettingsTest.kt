@@ -45,6 +45,9 @@ class DesktopLyricSettingsTest : CodaSettingsComposeFixture() {
             awaitLabel("无背景")
             awaitLabel("逐字高亮").press()
             assertEquals(DesktopLyricStyle(35, DesktopLyricFont.Serif, 100, false), DesktopLyrics.style(prefs))
+            awaitLabel("自适应字号").press()
+            assertFalse(DesktopLyrics.style(prefs).adaptive)
+            assertEquals(35, DesktopLyrics.style(prefs).size)
             assertFalse(prefs.getBoolean(DesktopLyrics.ENABLED, false))
             assertNull(shadowOf(host).nextStartedActivityForResult)
         }

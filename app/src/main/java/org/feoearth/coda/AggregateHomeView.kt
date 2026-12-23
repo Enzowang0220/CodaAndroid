@@ -413,7 +413,7 @@ internal fun AggregateSectionHeader(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = inset)
-            .let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it },
+            .let { if (onClick != null) it.clickable(null, pressIndication(PressFeedback.Header), role = Role.Button, onClick = onClick) else it },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

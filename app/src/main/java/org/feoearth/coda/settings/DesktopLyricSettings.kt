@@ -102,6 +102,11 @@ internal fun DesktopLyricSettings() {
         CodaSlider(style.size, DesktopLyrics.sizes, size, "${style.size} sp", { style = style.copy(size = it) },
             { value -> prefs.edit { putInt(DesktopLyrics.SIZE, value) } }, Modifier.padding(horizontal = 16.dp))
         SettingsDivider()
+        SettingsToggle(stringResource(R.string.desktop_lyrics_adaptive), style.adaptive, { enabled ->
+            style = style.copy(adaptive = enabled)
+            prefs.edit { putBoolean(DesktopLyrics.ADAPTIVE, enabled) }
+        }, subtitle = stringResource(R.string.desktop_lyrics_adaptive_hint))
+        SettingsDivider()
         val fonts = DesktopLyricFont.entries
         val labels = fonts.map { stringResource(it.label) }
         SettingsChoice(stringResource(R.string.desktop_lyrics_font), style.font, fonts, { labels[it.ordinal] }) { font ->
@@ -148,12 +153,15 @@ private fun DesktopLyricPreview(style: DesktopLyricStyle) {
         val width = constraints.maxWidth
         val height = constraints.maxHeight
         // Transparency changes affect paint only, never reshape or rasterize the sample again.
-        val preview = remember(context, density, text, style.size, style.font, style.karaoke, width, height) {
+        val preview = remember(context, density, text, style.size, style.font, style.karaoke, style.adaptive, width, height) {
             DesktopLyricLayout(context, style, width, height * 2, reading = false, translation = false).prepare(text)
         }
         Canvas(Modifier.fillMaxSize()) {
-            drawContext.canvas.nativeCanvas.withTranslation(0f, (height - preview.boxHeight) / 2f - preview.boxTop) {
-                preview.draw(this, (width - preview.boxWidth) / 2, sample.length * .106, reduced = true,
+            val scale = minOf(1f, height.toFloat() / preview.boxHeight)
+            drawContext.canvas.nativeCanvas.withTranslation(width / 2f, height / 2f) {
+                scale(scale, scale)
+                translate(-preview.boxWidth / 2f, -preview.boxHeight / 2f - preview.boxTop)
+                preview.draw(this, 0, sample.length * .106, reduced = true,
                     background = style.backgroundAlpha)
             }
         }

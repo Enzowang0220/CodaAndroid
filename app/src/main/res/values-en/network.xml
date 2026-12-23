@@ -77,7 +77,7 @@
     <string name="network_audio_note">Applies to approved playback and download addresses.</string>
     <string name="network_local_note">Each plugin or source still needs approval for the private IP, protocol and port.</string>
     <string name="network_connection">Connection</string>
-    <string name="network_connection_note">Direct connections skip the system proxy but still use the active VPN and system routes. Automatic DNS can check Fake-IP results against the default network.</string>
+    <string name="network_connection_note">For transparent proxies on your router, leave this on Automatic. Local network access can stay off. Direct connections skip the system proxy and still use the active VPN and system routes.</string>
     <string name="network_proxy">Proxy mode</string>
     <string name="network_direct">Direct</string>
     <string name="network_system">System</string>

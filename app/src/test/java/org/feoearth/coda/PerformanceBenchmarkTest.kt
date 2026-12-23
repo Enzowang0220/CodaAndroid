@@ -232,6 +232,114 @@ class PerformanceBenchmarkTest {
             lib.groups(DownloadCategory.Albums).size + sorted.size
         }
 
+        // Album reflections (175 px) and the full linear-light player texture (320 px).
+        for (side in listOf(175, 320)) {
+            val input = IntArray(side * side) { i -> i * 16127 or (0xff shl 24) }
+            val work = IntArray(input.size)
+            val half = ByteBuffer.allocate(input.size * 8).order(ByteOrder.nativeOrder())
+            results["cover_blur_$side"] = benchmark(warmup = 12, iterations = 40) {
+                input.copyInto(work)
+                if (side == 175) FluidPixelPipeline.blurToSrgb(work, side, side)
+                else FluidPixelPipeline.blurToSrgbAndHalf(work, side, side, half)
+                work[work.size / 2] xor half.getShort(half.capacity() / 2).toInt()
+            }
+        }
+
+        // A transport event that changes the current occurrence but not the playlist.
+        val slots = List(10_000) { QueueSlot("slot-$it", queryTracks[it % queryTracks.size]) }
+        var queue = PlaybackQueue(1, slots, slots.first().id)
+        results["queue_cursor_10000"] = benchmark(warmup = 60, iterations = 300) {
+            val next = if (queue.currentId == slots.last().id) slots[9500].id else slots.last().id
+            queue = queue.updated(slots, next)
+            queue.currentIndex + queue.currentIndex + queue.currentIndex
+        }
+        var destination = 0
+        results["queue_drag_preview_10000"] = benchmark(warmup = 60, iterations = 300) {
+            destination = (destination + 37) % 9900
+            val visible = queue.preview(9_990, destination)
+            var sum = 0
+            for (row in destination until destination + 12) sum += visible[row].id.length
+            sum
+        }
+
+        // Keystrokes against a stable list larger than the global text LRU.
+        val scope = "plugin-test-music-" + "a".repeat(64)
+        val largeLibrary = List(5_000) { i ->
+            val record = offlineRecords[i % offlineRecords.size]
+            record.copy(scope = scope, track = record.track.copy(id = "song-$i", title = "夜曲 星海 $i"))
+        }
+        val search = DownloadSearchIndex(largeLibrary)
+        // Include building the row index independently from subsequent edits.
+        results["download_search_first_5000"] = benchmark(warmup = 5, iterations = 25) {
+            DownloadSearchIndex(largeLibrary).filter("星海 2").size
+        }
+        val queries = listOf("星海 2", "星海 23", "夜曲 星海 237", "夜曲 星海 23")
+        results["download_search_edits_5000"] = benchmark(warmup = 5, iterations = 25) {
+            queries.sumOf { search.filter(it).size }
+        }
+
+        val mixedSources = List(5_000) { i ->
+            val track = largeLibrary[i].track
+            when (i % 5) {
+                0 -> track.copy(id = "local:$i", localUri = "content://example/$i")
+                1 -> track.copy(id = "sample-provider:$i", sourceId = "sample-provider")
+                2 -> track.copy(id = "sample-provider:$i")
+                3 -> track.copy(id = i.toString())
+                else -> track.copy(id = "qq:$i")
+            }
+        }
+        results["playlist_provider_lookup_5000"] = benchmark(warmup = 10, iterations = 40) {
+            mixedSources.count { it.playbackProvider != null }
+        }
+
+        val savedSlots = List(1_000) { QueueSlot(QueueSlot.newId(), offlineRecords[it % offlineRecords.size].track) }
+        val savedQueue = QueueArrangement(savedSlots, savedSlots.indices.reversed().toList(), shuffled = true)
+        val payload = PlaybackQueueCodec.encode(savedQueue)
+        // Whole-playlist loops need longer warmup than the small in-memory
+        // operations above. Keep JSON compilation out of the steady-state samples.
+        results["queue_save_1000"] = benchmark(warmup = 120, iterations = 60) {
+            PlaybackQueueCodec.encode(savedQueue).length
+        }
+        results["queue_restore_1000"] = benchmark(warmup = 120, iterations = 60) {
+            requireNotNull(PlaybackQueueCodec.decode(payload)).slots.size
+        }
+
+        // Underfill each hop, so this measures the audio-thread tap independently
+        // of FFT scheduling or ring overflow. Identical reset cost on both versions.
+        val tap = PlaybackSpectrum()
+        PlaybackSpectrumSource.readers.incrementAndGet()
+        try {
+            val stereo = ByteBuffer.allocateDirect(511 * 4).order(ByteOrder.nativeOrder())
+            for (i in 0 until 1022) stereo.putShort((i * 1931).toShort())
+            results["spectrum_stereo_256_buffers"] = benchmark(warmup = 20, iterations = 80) {
+                repeat(256) {
+                    tap.configure(48_000, 2, androidx.media3.common.C.ENCODING_PCM_16BIT)
+                    tap.accept(stereo, 0, stereo.limit())
+                }
+                stereo.position()
+            }
+        } finally {
+            PlaybackSpectrumSource.readers.decrementAndGet()
+            tap.close()
+        }
+
+        val providers = listOf(MusicProvider.Netease, MusicProvider.QQ, MusicProvider.Kugou)
+        val pages = List(4) { page ->
+            List(120) { i ->
+                val provider = providers[i % providers.size]
+                val rank = page * 40 + i / providers.size
+                val item = offlineRecords[rank].track.copy(id = provider.name + "-" + rank)
+                SearchGroups.Hit(provider, item, rank)
+            }
+        }
+        results["aggregate_search_pages_480"] = benchmark(warmup = 10, iterations = 30) {
+            val groups = SearchGroups(providers, SearchIdentity::song, { it.fee == 0 }, true)
+            pages.sumOf { page ->
+                groups.append(page)
+                groups.results.sumOf { it.second.size }
+            }
+        }
+
         val json = JSONObject()
         for ((name, stats) in results) {
             val obj = JSONObject()
@@ -252,13 +360,13 @@ class PerformanceBenchmarkTest {
     private fun benchmark(warmup: Int, iterations: Int, block: () -> Int): Map<String, Double> {
         var blackhole = 0
         repeat(warmup) { blackhole = blackhole xor block() }
-        val tid = Thread.currentThread().id
         val allocReader: (() -> Long)? = runCatching {
             val mf = Class.forName("java.lang.management.ManagementFactory")
             val bean = mf.getMethod("getThreadMXBean").invoke(null)
-            val m = bean.javaClass.getMethod("getThreadAllocatedBytes", java.lang.Long.TYPE)
-            m.isAccessible = true
-            val reader: () -> Long = { (m.invoke(bean, tid) as Number).toLong() }
+            // Use the exported MXBean interface. JDK 21 encapsulates the implementation class.
+            val m = Class.forName("com.sun.management.ThreadMXBean")
+                .getMethod("getCurrentThreadAllocatedBytes")
+            val reader: () -> Long = { (m.invoke(bean) as Number).toLong() }
             reader
         }.getOrNull()
 

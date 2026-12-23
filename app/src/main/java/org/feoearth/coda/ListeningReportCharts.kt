@@ -75,7 +75,9 @@ internal fun ListeningTrendCard(report: ListeningReport) {
             BucketUnit.Month -> if (buckets.size > 12) 3 else 2
             BucketUnit.Year -> 1
         }
-        ListeningBars(buckets.map { it.ms }, buckets.map { it.label }, stride)
+        key(report.range, report.device) {
+            ListeningBars(buckets.map { it.ms }, buckets.map { it.label }, stride)
+        }
         Text(stringResource(R.string.lr_units), fontSize = 11.sp, lineHeight = 14.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -95,7 +97,9 @@ internal fun ListeningHoursCard(report: ListeningReport) {
                 }
             }
         }
-        ListeningBars(report.hours, (0..24).map { stringResource(R.string.lr_hour, it) }, 6, hourly = true)
+        key(report.range, report.device) {
+            ListeningBars(report.hours, (0..24).map { stringResource(R.string.lr_hour, it) }, 6, hourly = true)
+        }
     }
 }
 
@@ -116,7 +120,7 @@ private fun ListeningBars(values: List<Long>, labels: List<String>, stride: Int,
     val scale = if (hourly) values[peak].coerceAtLeast(1_000) else ticks.last() * 60_000
     val colors = MaterialTheme.colorScheme
     val ink = colors.onSurfaceVariant
-    var selected by remember(values, labels) { mutableStateOf<Int?>(null) }
+    var selected by remember(labels, values.size) { mutableStateOf<Int?>(null) }
     val paint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     Box(Modifier.fillMaxWidth().height(if (hourly) 110.dp else 180.dp)) {
         val density = androidx.compose.ui.platform.LocalDensity.current

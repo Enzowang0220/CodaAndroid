@@ -2,6 +2,7 @@
 package org.feoearth.coda
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import androidx.work.Configuration
 import coil3.ImageLoader
@@ -32,6 +33,28 @@ class CodaApplication : Application(), Configuration.Provider, SingletonImageLoa
             CodaLogger.initialize(this)
             if (!RuntimeSafety.pendingRecovery) startRuntime()
         }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            trimCaches(hidden = level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        }
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        trimCaches(hidden = false)
+    }
+
+    private fun trimCaches(hidden: Boolean) {
+        if (android.os.Process.myUid() != applicationInfo.uid) return
+        // A normal task switch should keep hot search keys and the latest
+        // texture. Coil manages its own cache independently.
+        FluidTexture.trimMemory(hidden)
+        if (!hidden) FastLruCache.clearRecomputable()
     }
 
     internal fun startRuntime() {

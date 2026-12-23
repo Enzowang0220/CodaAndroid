@@ -10,8 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -190,7 +188,7 @@ internal fun localActionsNeedRow(
 
 @Composable
 internal fun LocalLibraryShortcut(icon: ImageVector, label: String, width: Dp, action: () -> Unit) {
-    Column(Modifier.width(width).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = action),
+    Column(Modifier.width(width).heightIn(min = 48.dp).clickable(null, pressIndication(PressFeedback.Card), role = Role.Button, onClick = action),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
         Icon(icon, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurface)
         Text(label, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium,
@@ -352,18 +350,10 @@ private fun AvatarPlaceholder(modifier: Modifier) {
 @Composable
 internal fun LibraryShortcut(icon: ImageVector, label: String, side: Dp, enabled: Boolean = true,
     caption: String? = null, action: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressing by interaction.collectIsPressedAsState()
-    val reduced = LocalReducedMotion.current
-    val scale by animateFloatAsState(if (pressing && !reduced) .95f else 1f,
-        if (reduced) snap() else spring(.76f, 420f), label = "Library shortcut press")
     val bounds = if (caption == null) Modifier.size(side) else Modifier.heightIn(min = side)
-    Row(bounds.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-        alpha = if (enabled) 1f else .4f
-    }.clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .06f))
-        .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = action)
+    Row(bounds.graphicsLayer { alpha = if (enabled) 1f else .4f }
+        .clickable(null, pressIndication(PressFeedback.Action), enabled = enabled, role = Role.Button, onClick = action)
+        .clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .06f))
         .semantics { contentDescription = label }
         .padding(horizontal = if (caption == null) 0.dp else 10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),

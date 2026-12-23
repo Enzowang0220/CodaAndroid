@@ -40,36 +40,77 @@ internal class SearchGroups<T>(
     private val mergeWithinProvider: Boolean = false,
 ) {
     data class Hit<T>(val provider: MusicProvider, val item: T, val rank: Int)
-    private data class Group<T>(val hits: MutableList<Hit<T>>, val identity: SearchIdentity?, var shown: Hit<T>)
+    private class Group<T>(val identity: SearchIdentity?, var shown: Hit<T>) {
+        val hits = mutableListOf(shown)
+        var published: Pair<T, List<T>>? = null
+
+        fun score(mergeWithinProvider: Boolean): Double {
+            // New groups receive hits in rank order. The first occurrence
+            // of each provider is therefore its best rank.
+            val seen = if (mergeWithinProvider && hits.size > 1) HashSet<MusicProvider>() else null
+            var total = 0.0
+            for (hit in hits) if (seen == null || seen.add(hit.provider)) total += 1.0 / (10 + hit.rank)
+            return total
+        }
+    }
+
     private val groups = mutableListOf<Group<T>>()
     private val buckets = mutableMapOf<String, MutableList<Int>>()
-    val results get() = groups.map { group ->
-        val hits = group.hits.sortedWith(compareBy<Hit<T>> { providers.indexOf(it.provider) }.thenBy { it.rank })
-        group.shown.item to (listOf(group.shown) + hits.filter { it !== group.shown }).map { it.item }
+    private val displayOrder = compareBy<Hit<T>> { providers.indexOf(it.provider) }.thenBy { it.rank }
+    val results get() = groups.map { it.published ?: snapshot(it, choose = false) }
+
+    private fun snapshot(group: Group<T>, choose: Boolean): Pair<T, List<T>> {
+        // A late result can add versions but cannot change the visible choice.
+        // Keep prior snapshots immutable while reusing every unaffected row.
+        if (group.hits.size > 1) {
+            group.hits.sortWith(displayOrder)
+            if (choose) group.shown = group.hits.firstOrNull { prefers(it.item) } ?: group.hits.first()
+        }
+        val versions = buildList(group.hits.size) {
+            add(group.shown.item)
+            for (hit in group.hits) if (hit !== group.shown) add(hit.item)
+        }
+        return (group.shown.item to versions).also { group.published = it }
     }
 
     fun append(hits: List<Hit<T>>) {
+        if (hits.isEmpty()) return
         val fresh = mutableListOf<Group<T>>()
         val freshBuckets = mutableMapOf<String, MutableList<Int>>()
         for (hit in hits.sortedWith(compareBy<Hit<T>> { it.rank }.thenBy { providers.indexOf(it.provider) })) {
             val key = identity(hit.item)
-            fun find(from: List<Group<T>>, index: Map<String, List<Int>>) = key?.let {
-                it.buckets.flatMap { bucket -> index[bucket].orEmpty() }.distinct().sorted()
-                    .firstOrNull { position -> from[position].identity?.matches(it) == true }
-                    ?.let(from::get)?.takeIf { group -> mergeWithinProvider || group.hits.none { item -> item.provider == hit.provider } }
+            val names = key?.buckets.orEmpty()
+            fun find(from: List<Group<T>>, index: Map<String, List<Int>>): Group<T>? {
+                if (key == null || index.isEmpty()) return null
+                // Bucket positions are appended in increasing order. Choose the
+                // earliest match across aliases without flattening and sorting them.
+                var first = from.size
+                for (name in names) {
+                    val positions = index[name] ?: continue
+                    for (position in positions) {
+                        if (position >= first) break
+                        if (from[position].identity?.matches(key) == true) {
+                            first = position
+                            break
+                        }
+                    }
+                }
+                val group = from.getOrNull(first) ?: return null
+                return group.takeIf { mergeWithinProvider || group.hits.none { it.provider == hit.provider } }
             }
             val existing = find(groups, buckets) ?: find(fresh, freshBuckets)
-            if (existing != null) existing.hits += hit else {
-                key?.buckets?.forEach { freshBuckets.getOrPut(it, ::mutableListOf).add(fresh.size) }
-                fresh += Group(mutableListOf(hit), key, hit)
+            if (existing != null) {
+                existing.hits += hit
+                existing.published = null
+            } else {
+                for (name in names) freshBuckets.getOrPut(name, ::mutableListOf).add(fresh.size)
+                fresh += Group(key, hit)
             }
         }
-        fresh.sortByDescending { group ->
-            group.hits.groupBy { it.provider }.values.sumOf { versions -> 1.0 / (10 + versions.minOf { it.rank }) }
-        }
-        for (group in fresh) {
-            val order = group.hits.sortedWith(compareBy<Hit<T>> { providers.indexOf(it.provider) }.thenBy { it.rank })
-            group.shown = order.firstOrNull { prefers(it.item) } ?: order.first()
+        // Compute the reciprocal-rank sum once per group, outside the sort comparator.
+        val ranked = fresh.map { it to it.score(mergeWithinProvider) }.sortedByDescending { it.second }
+        for ((group, _) in ranked) {
+            snapshot(group, choose = true)
             group.identity?.buckets?.forEach { buckets.getOrPut(it, ::mutableListOf).add(groups.size) }
             groups += group
         }

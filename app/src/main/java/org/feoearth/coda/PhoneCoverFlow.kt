@@ -7,8 +7,6 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1196,10 +1194,10 @@ internal fun LandscapeBackButton(visible: Boolean, onBack: () -> Unit, modifier:
     val reduced = LocalReducedMotion.current
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(if (reduced) 0 else 180)),
-        exit = fadeOut(tween(if (reduced) 0 else 150)),
+        enter = topActionEnter(reduced),
+        exit = topActionExit(reduced),
         modifier = modifier.padding(start = LocalLandscapeSideInset.current, top = 6.dp),
     ) {
-        TabletBackButton(onBack)
+        TabletBackButton(onBack, if (visible) Modifier else Modifier.inactivePage())
     }
 }

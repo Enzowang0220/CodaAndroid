@@ -62,7 +62,8 @@ internal fun LibraryPlaylistCard(
     val show = { if (item.current(model)) open(entry) }
     Box(modifier) {
         Column(Modifier.fillMaxWidth().clip(ContinuousGlassShape(10.dp))
-            .combinedClickable(onClick = show, onLongClickLabel = "歌单操作", onLongClick = { menu.open() })) {
+            .combinedClickable(null, pressIndication(PressFeedback.Card), onClick = show,
+                onLongClickLabel = "歌单操作", onLongClick = { menu.open() })) {
             Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
                 Artwork(entry.displayTrack(), Modifier.fillMaxSize(), CatalogCoverRadius, continuous = true)
                 Row(Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha = .58f), CircleShape)

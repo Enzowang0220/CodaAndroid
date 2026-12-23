@@ -81,6 +81,7 @@
     <string name="diag_path_vpnproxy">VPN · 系统代理</string>
     <string name="diag_path_fakeproxy">可信代理 Fake-IP</string>
     <string name="diag_path_fakevpn">VPN Fake-IP</string>
+    <string name="diag_path_fakegateway">网关 Fake-IP</string>
     <string name="diag_detail_dns_empty">DNS 未返回可用记录</string>
     <string name="diag_detail_dns_name">DNS 报告域名不存在</string>
     <string name="diag_detail_dns_server">DNS 服务返回错误</string>

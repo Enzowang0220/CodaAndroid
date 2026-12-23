@@ -152,6 +152,7 @@ internal class PluginInstallQueue(
 internal fun intakeProblem(error: Exception): String {
     if (error is CancellationException) throw error
     if (error is PluginFailure) return pluginProblem(error)
+    if (error is PluginDnsBlocked) return error.reason
     if (error is java.net.UnknownHostException) return "域名解析失败，请检查网络或 VPN"
     if (error is java.net.SocketTimeoutException) return "读取超时，请稍后重试"
     if (error is javax.net.ssl.SSLException) return "HTTPS 证书或连接校验失败"

@@ -6,12 +6,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,18 +29,9 @@ import androidx.compose.ui.unit.sp
 internal fun PlaylistControl(
     icon: ImageVector, label: String, player: Boolean, enabled: Boolean = true, click: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val reduced = LocalReducedMotion.current
-    val scale = animateFloatAsState(if (pressed && !reduced) .9f else 1f,
-        if (reduced) snap() else CodaMotion.press, label = "Playlist action")
-    Box(Modifier.size(44.dp).clip(CircleShape).clickable(interactionSource = interaction, indication = null,
+    Box(Modifier.size(44.dp).clip(CircleShape).clickable(null, pressIndication(PressFeedback.Action),
         enabled = enabled, role = Role.Button, onClick = click), contentAlignment = Alignment.Center) {
-        val control = Modifier.size(36.dp).graphicsLayer {
-            scaleX = scale.value
-            scaleY = scale.value
-            alpha = if (enabled) 1f else .38f
-        }
+        val control = Modifier.size(36.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }
         if (player) {
             Box(control.background(Color.White.copy(alpha = .09f), CircleShape), contentAlignment = Alignment.Center) {
                 Icon(icon, label, Modifier.size(22.dp), tint = Color.White)
@@ -84,13 +72,7 @@ internal fun FavoriteRow(
                 when {
                     pending -> CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp)
                     queryable -> Text("查询", fontSize = 14.sp, color = colors.primary)
-                    else -> Box(Modifier.size(25.dp).graphicsLayer {
-                        alpha = mark.value.coerceIn(0f, 1f)
-                        scaleX = .7f + .3f * mark.value
-                        scaleY = scaleX
-                    }.background(CodaRed, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Check, null, Modifier.size(17.dp), Color.White)
-                    }
+                    else -> SelectionMark(mark, 25.dp, Modifier.size(44.dp))
                 }
             }
         }

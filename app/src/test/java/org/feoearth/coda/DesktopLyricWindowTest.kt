@@ -159,4 +159,89 @@ class DesktopLyricWindowTest {
             scope.cancel()
         }
     }
+
+    @Test fun sameSurfaceFollowsIntroInterludeQueueHandoffAndLateOnlineMetadata() {
+        ShadowSettings.setCanDrawOverlays(true)
+        val prefs = app.getSharedPreferences(UUID.randomUUID().toString(), Context.MODE_PRIVATE)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val exo = ExoPlayer.Builder(app).build()
+        val local = Track("local:9", "星河", "歌手", localUri = "content://local/9", duration = 50_000L)
+        val online = Track("qq:567", "远山", "歌手", duration = 50_000L)
+        fun item(track: Track) = QueueSlot(QueueSlot.newId(), track).toMediaItem()
+        val deck = object : ForwardingPlayer(exo) {
+            var current: androidx.media3.common.MediaItem? = item(local)
+            var state = Player.STATE_READY
+            var at = 0L
+            override fun getCurrentMediaItem() = current
+            override fun getPlaybackState() = state
+            override fun getPlayWhenReady() = true
+            override fun isPlaying() = state == Player.STATE_READY
+            override fun getContentPosition() = at
+        }
+        val owner = Any()
+        val previousQuality = PlayerQuality.state.value
+        fun publish(track: Track, doc: LyricDocument) {
+            val selected = LyricSelection(LyricSource.Embedded, null, doc, LyricMatch(100.0, LyricConfidence.Direct),
+                LyricQuality.evaluate(doc, track.duration))
+            PlaybackLyricDocuments.publish(owner, LyricRequest(track), LyricsState(selection = selected))
+        }
+        publish(local, LyricDocument(listOf(LyricLine(1000, "原句"), LyricLine(3000, "……"), LyricLine(9000, "末句"))))
+        val service = DesktopLyricController(app, prefs, scope, { deck }, ServiceLyricSource(app, prefs, scope))
+        fun notify(event: Int) = service.onEvents(Player.Events(FlagSet.Builder().add(event).build()))
+        try {
+            prefs.edit { putBoolean(DesktopLyrics.ENABLED, true) }
+            val view = requireNotNull(overlay())
+            fun expect(text: String) {
+                assertSame(view, overlay())
+                assertEquals(text, view.contentDescription)
+            }
+            expect("星河")
+            deck.at = 1300
+            notify(Player.EVENT_POSITION_DISCONTINUITY)
+            idleUntil { overlay()?.contentDescription == "原句" }
+            deck.at = 4000
+            notify(Player.EVENT_POSITION_DISCONTINUITY)
+            expect("星河")
+            deck.at = 9500
+            notify(Player.EVENT_POSITION_DISCONTINUITY)
+            expect("末句")
+            deck.state = Player.STATE_IDLE
+            deck.current = null
+            notify(Player.EVENT_TIMELINE_CHANGED)
+            expect("星河")
+            deck.current = item(online)
+            notify(Player.EVENT_MEDIA_METADATA_CHANGED)
+            expect("远山")
+            deck.at = 500
+            deck.state = Player.STATE_BUFFERING
+            notify(Player.EVENT_MEDIA_ITEM_TRANSITION)
+            expect("远山")
+            publish(local, LyricDocument(listOf(LyricLine(0, "过期结果"))))
+            deck.state = Player.STATE_READY
+            notify(Player.EVENT_IS_PLAYING_CHANGED)
+            settle()
+            expect("远山")
+            publish(online, LyricDocument(listOf(LyricLine(0, "新的歌词"))))
+            PlayerQuality.state.value = PlaybackQualityState(deck.current?.playbackResourceId(), online.id, PlaybackOrigin(online))
+            idleUntil { view.contentDescription == "新的歌词" }
+            expect("新的歌词")
+            publish(online, LyricDocument(instrumental = true))
+            idleUntil { view.contentDescription == "远山" }
+            expect("远山")
+            deck.state = Player.STATE_IDLE
+            deck.current = null
+            notify(Player.EVENT_TIMELINE_CHANGED)
+            settle()
+            expect("远山")
+            notify(Player.EVENT_PLAYBACK_STATE_CHANGED)
+            settle()
+            assertNull(overlay())
+        } finally {
+            service.close()
+            PlayerQuality.state.value = previousQuality
+            PlaybackLyricDocuments.release(owner)
+            exo.release()
+            scope.cancel()
+        }
+    }
 }

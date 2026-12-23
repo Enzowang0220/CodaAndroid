@@ -54,4 +54,21 @@ class DesktopLyricTimelineTest {
         assertEquals(1, left.left(302, 300, 8))
         assertEquals(.5f, left.drag(5f, 10f, 1000, 500, 8f, true).x)
     }
+
+    @Test fun timedSilenceWakesForTheTitleAndThenForTheNextLyric() {
+        fun line(time: Long) = LyricLine(time, "听见", syllables = listOf(
+            LyricSyllable(time, 500, "听"), LyricSyllable(time + 500, 500, "见"),
+        ))
+        val source = DesktopLyricTimeline(LyricDocument(listOf(line(1000), line(9000))))
+        fun at(ms: Long) = source.frame(ms, 0, 2f, true, false)
+        assertEquals(DesktopLyricFrame(null, 500), at(0))
+        assertEquals("听见", at(1000).text?.original)
+        assertEquals(500L, at(1000).delayMs)
+        assertEquals(DesktopLyricFrame(null, 3500), at(2000))
+        assertEquals(DesktopLyricFrame(null, 500), source.frame(7500, 500, 2f, true, false))
+        assertEquals("听见", at(9000).text?.original)
+        assertEquals(DesktopLyricFrame(null, null), at(10000))
+        val shorter = DesktopLyricTimeline(LyricDocument(listOf(line(0), line(1500))))
+        assertEquals("听见", shorter.frame(1200, 0, 1f, true, false).text?.original)
+    }
 }

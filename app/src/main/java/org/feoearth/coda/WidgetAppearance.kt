@@ -9,12 +9,13 @@ import androidx.core.content.edit
 
 internal enum class WidgetStyle(val label: String) {
     Clear("Liquid Glass Clear"), Tinted("Liquid Glass Tinted"), Expressive("Material 3 Expressive"),
-    Minimal("极简透明"), Artwork("封面取色"),
+    Minimal("极简透明"), Artwork("封面取色"), Vinyl("黑胶唱片"),
 }
 
 internal enum class WidgetContent(val label: String, val minimum: WidgetSize) {
     Cover("封面", WidgetSize.Compact),
     Title("歌曲名", WidgetSize.Standard), Artist("歌手", WidgetSize.Standard),
+    Album("专辑名", WidgetSize.Large), Time("播放时间", WidgetSize.Standard),
     Skip("上一首和下一首", WidgetSize.Standard),
     Progress("播放进度", WidgetSize.Large), Controls("本地收藏和播放模式", WidgetSize.Large),
     Output("输出设备", WidgetSize.Large),

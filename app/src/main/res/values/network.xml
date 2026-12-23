@@ -77,7 +77,7 @@
     <string name="network_audio_note">适用于已获准的播放和下载地址</string>
     <string name="network_local_note">还需为具体插件或音源授权私有 IP、协议和端口</string>
     <string name="network_connection">网络连接</string>
-    <string name="network_connection_note">直连仅停用应用使用的系统代理，仍遵守当前 VPN 和系统路由。自动解析可在系统返回 Fake-IP 时使用当前默认网络复核。</string>
+    <string name="network_connection_note">路由器使用透明代理时，保留「自动」即可，无需开启本地网络。直连仅停用系统代理，仍遵守当前 VPN 和系统路由。</string>
     <string name="network_proxy">代理模式</string>
     <string name="network_direct">直接连接</string>
     <string name="network_system">跟随系统</string>

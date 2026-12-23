@@ -15,6 +15,7 @@ internal data class DesktopLyricStyle(
     val font: DesktopLyricFont = DesktopLyricFont.Bold,
     val transparency: Int = 58,
     val karaoke: Boolean = true,
+    val adaptive: Boolean = true,
 ) {
     val backgroundAlpha get() = (255 * (100 - transparency) + 50) / 100
 }
@@ -22,6 +23,7 @@ internal data class DesktopLyricStyle(
 internal object DesktopLyrics {
     const val ENABLED = "desktop-lyrics-enabled"
     const val SIZE = "desktop-lyrics-size"
+    const val ADAPTIVE = "desktop-lyrics-adaptive"
     const val FONT = "desktop-lyrics-font"
     const val TRANSPARENCY = "desktop-lyrics-transparency"
     const val KARAOKE = "desktop-lyrics-karaoke"
@@ -39,6 +41,7 @@ internal object DesktopLyrics {
             font = DesktopLyricFont.entries.firstOrNull { it.name == name } ?: defaults.font,
             transparency = prefs.getInt(TRANSPARENCY, defaults.transparency).coerceIn(0, 100),
             karaoke = prefs.getBoolean(KARAOKE, defaults.karaoke),
+            adaptive = prefs.getBoolean(ADAPTIVE, defaults.adaptive),
         )
     }
 }

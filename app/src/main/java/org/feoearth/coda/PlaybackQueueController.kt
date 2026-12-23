@@ -40,6 +40,37 @@ internal data class PreparedPlaybackQueueRestore(
     val original: QueueCheckpoint = checkpoint,
 )
 
+/** Preserve measured durations and slot identity. Only build an ID index when
+ * existing occurrences actually move, and copy the unchanged prefix at most once. */
+@UnstableApi
+internal fun Timeline.queueSlots(previous: List<QueueSlot>): List<QueueSlot> {
+    val count = windowCount
+    val window = Timeline.Window()
+    var moved: Map<String, QueueSlot>? = null
+    var result = if (count == previous.size) null else ArrayList<QueueSlot>(count)
+    for (i in 0 until count) {
+        val item = getWindow(i, window).mediaItem
+        val id = item.queueSlotId()
+        val atIndex = previous.getOrNull(i)
+        val prior = when {
+            atIndex?.id == id -> atIndex
+            previous.isEmpty() || i >= previous.size && moved == null -> null
+            else -> {
+                if (moved == null) moved = previous.associateBy(QueueSlot::id)
+                moved[id]
+            }
+        }
+        val slot = if (prior == null || prior.track.localUri != null && prior.track != item.track())
+            item.toQueueSlot() else prior
+        if (result == null && slot !== atIndex) {
+            result = ArrayList(count)
+            for (prefix in 0 until i) result.add(previous[prefix])
+        }
+        result?.add(slot)
+    }
+    return result ?: previous
+}
+
 /** Owns playlist edits on ExoPlayer's application looper. The timeline is the source for every snapshot. */
 @UnstableApi
 internal class PlaybackQueueController(
@@ -511,11 +542,20 @@ internal class PlaybackQueueController(
      * replacement must not retarget an edit. Metadata-only changes keep the active data source. */
     fun refreshLocal(slots: List<QueueSlot>, tracks: List<Track>) {
         if (closed || restorePending) return
-        val positions = contents().slots.mapIndexed { index, slot -> slot.id to index }.toMap()
+        val current = contents().slots
+        var positions: HashMap<String, Int>? = null
         for ((i, slot) in slots.withIndex()) {
             val next = tracks[i]
             if (slot.track == next) continue
-            val index = positions[slot.id] ?: continue
+            // Scans commonly leave the entire library unchanged. Only mixed
+            // or reordered queues with an actual edit need a position table.
+            val index = if (current.getOrNull(i)?.id == slot.id) i else {
+                if (positions == null) {
+                    positions = HashMap(current.size)
+                    for (j in current.indices) positions[current[j].id] = j
+                }
+                positions[slot.id] ?: continue
+            }
             val previous = exoPlayer.getMediaItemAt(index)
             if (previous.queueSlotId() != slot.id || previous.track() != slot.track) continue
             val item = slot.copy(track = next, measuredDuration = null).toMediaItem()
@@ -548,13 +588,12 @@ internal class PlaybackQueueController(
         val timeline = exoPlayer.currentTimeline
         val shuffled = exoPlayer.shuffleModeEnabled
         if (lastTimeline !== timeline) {
-            val existing = arrangement.slots.associateBy(QueueSlot::id)
-            val slots = (0 until exoPlayer.mediaItemCount).map { index ->
-                val item = exoPlayer.getMediaItemAt(index)
-                val prior = existing[item.queueSlotId()]
-                if (prior == null || prior.track.localUri != null && prior.track != item.track()) item.toQueueSlot() else prior
+            // A source becoming ready produces a new timeline even if no song moved.
+            val slots = timeline.queueSlots(arrangement.slots)
+            val order = timeline.playbackOrder(true, arrangement.permutation)
+            if (slots !== arrangement.slots || order !== arrangement.permutation || shuffled != arrangement.shuffled) {
+                arrangement = QueueArrangement(slots, order, shuffled)
             }
-            arrangement = QueueArrangement(slots, timeline.playbackOrder(true), shuffled)
             lastTimeline = timeline
         } else if (arrangement.shuffled != shuffled) arrangement = arrangement.copy(shuffled = shuffled)
         return arrangement
@@ -570,9 +609,8 @@ internal class PlaybackQueueController(
 
     fun publish(): PlaybackQueue {
         val state = contents()
-        val slots = if (state.shuffled) state.permutation.map(state.slots::get) else state.slots
         publishedArrangement = state
-        PlayerQueue.publish(slots, exoPlayer.currentMediaItem?.queueSlotId())
+        PlayerQueue.publish(state.playbackSlots, exoPlayer.currentMediaItem?.queueSlotId())
         return PlayerQueue.state.value
     }
 
