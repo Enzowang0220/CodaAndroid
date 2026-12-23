@@ -66,6 +66,55 @@ class PlaybackMetadataTest {
             listOf(other.copy(duration = 182_001))))
     }
 
+    @Test fun titleInAnotherLanguageMatchesOnlyAsTheUniqueAlbumCandidate() {
+        // Spotify lists IU's song in English; NetEase registers only the Korean title.
+        val target = Track("spotify:unknown-planet", "Unknown Planet", "IU", "Unknown Planet", duration = 225_000)
+        val korean = Track("456", "이 별로부터", "IU", "Unknown Planet", duration = 225_800)
+        assertEquals(korean, TrackMatch.findCrossPlatform(target, listOf(korean)))
+        // Two candidates agreeing on artist, album and duration stay ambiguous.
+        assertNull(TrackMatch.findCrossPlatform(target, listOf(korean, korean.copy(id = "457"))))
+        // A different album or a duration more than two seconds away is not evidence enough.
+        assertNull(TrackMatch.findCrossPlatform(target, listOf(korean.copy(album = "The Winning"))))
+        assertNull(TrackMatch.findCrossPlatform(target, listOf(korean.copy(duration = 227_001))))
+        // Version labels still have to agree.
+        assertNull(TrackMatch.findCrossPlatform(target, listOf(korean.copy(title = "이 별로부터 (Live)"))))
+        assertNull(TrackMatch.findCrossPlatform(target, listOf(korean.copy(artist = "태연"))))
+        // A different title in the same script is a different song, not a translation.
+        val chinese = Track("123", "晴天", "周杰伦", "叶惠美", duration = 269_000)
+        val otherSong = Track("qq:other", "七里香", "周杰伦", "叶惠美", duration = 269_000)
+        assertNull(TrackMatch.findCrossPlatform(chinese, listOf(otherSong)))
+    }
+
+    @Test fun artistAlbumFallbackRunsOnlyAfterRegularQueriesMiss() {
+        val target = Track("spotify:unknown-planet", "Unknown Planet", "IU", "Unknown Planet", duration = 225_000)
+        val korean = Track("456", "이 별로부터", "IU", "Unknown Planet", duration = 225_800)
+        val searches = mutableListOf<String>()
+        val match = PlaybackMetadata(target).find { query ->
+            searches += query
+            // The album shares the song title, so the fallback searches the artist alone.
+            if (query == "IU") listOf(korean) else emptyList()
+        }
+        assertEquals(korean, match)
+        assertEquals(listOf("Unknown Planet IU", "Unknown Planet", "IU"), searches)
+
+        val albumTarget = target.copy(title = "Dear my crazy soulmate", duration = 156_000)
+        val albumHit = korean.copy(title = "친애하는 나의 미친 소울메이트", duration = 156_500)
+        searches.clear()
+        assertEquals(albumHit, PlaybackMetadata(albumTarget).find { query ->
+            searches += query
+            if (query == "IU Unknown Planet") listOf(albumHit) else emptyList()
+        })
+        assertEquals(listOf("Dear my crazy soulmate IU", "Dear my crazy soulmate", "IU Unknown Planet"), searches)
+
+        // A tie on a regular query is final: the broader fallback must not break it.
+        searches.clear()
+        assertNull(PlaybackMetadata(song).find { query ->
+            searches += query
+            listOf(other, other.copy(id = "qq:43"))
+        })
+        assertEquals(1, searches.size)
+    }
+
     @Test fun privateFieldsCannotBeHiddenByASecondKindOrAnOpaqueWrapper() {
         for (data in listOf("""{"_kind":"song","kind":"local"}""", """{"data":{"cloudId":"private"}}""",
             """{"pluginData":{"_drive":"private"}}""", """{"pc":{"id":"private"}}""", "bad-json")) {
