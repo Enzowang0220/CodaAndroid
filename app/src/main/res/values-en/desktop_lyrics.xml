@@ -1,0 +1,22 @@
+<resources>
+    <string name="desktop_lyrics">Floating lyrics</string>
+    <string name="desktop_lyrics_hint">Show synced lyrics over other apps, or the song title when there are no lyrics. Select Coda in the system list and allow it to display over other apps.</string>
+    <string name="desktop_lyrics_controls">Drag to move the lyrics. They snap to the center. Touch and hold to turn them off. Return here to unlock them.</string>
+    <string name="desktop_lyrics_size">Text size</string>
+    <string name="desktop_lyrics_adaptive">Adaptive text size</string>
+    <string name="desktop_lyrics_adaptive_hint">Shrink long lines and song titles to fit. Your chosen size is the maximum.</string>
+    <string name="desktop_lyrics_font">Font style</string>
+    <string name="desktop_lyrics_regular">Regular</string>
+    <string name="desktop_lyrics_bold">Bold</string>
+    <string name="desktop_lyrics_serif">Serif</string>
+    <string name="desktop_lyrics_italic">Italic</string>
+    <string name="desktop_lyrics_transparency">Background transparency</string>
+    <string name="desktop_lyrics_clear">100% · No background</string>
+    <string name="desktop_lyrics_karaoke">Word-by-word highlighting</string>
+    <string name="desktop_lyrics_fallback">Highlight words as they are sung when timing is available. Other lyrics appear line by line.</string>
+    <string name="desktop_lyrics_preview">Hear the wind blowing through the valley</string>
+    <string name="desktop_lyrics_center">Keep horizontally centered</string>
+    <string name="desktop_lyrics_lock">Lock position and let touches pass through</string>
+    <string name="desktop_lyrics_denied">Floating lyrics are off because overlay permission was denied</string>
+    <string name="desktop_lyrics_unavailable">Cannot open overlay permission settings</string>
+</resources>

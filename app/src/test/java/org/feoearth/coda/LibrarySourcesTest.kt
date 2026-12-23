@@ -82,14 +82,14 @@ class LibrarySourcesTest {
         assertEquals(listOf(updated, two, other, last), recentSongs(states))
     }
 
-    @Test fun disabledHistorySourceFallsBackToDeviceAndPreservesSidebar() {
+    @Test fun disabledHistorySourceFallsBackToDeviceAndPreservesLibraryStack() {
         val history = PhoneDestination(PhoneTab.Library, page = PhonePage.OnlineHistory, platform = a)
-        val nav = PhoneNavigation().openSidebar(history, "recent")
+        val nav = PhoneNavigation(PhoneTab.Library).replace(history)
         assertEquals(nav, nav.withoutPlatform(b))
         val local = nav.withoutPlatform(a).current
         assertEquals(PhonePage.History, local.page)
         assertNull(local.platform)
-        assertTrue(local.isSidebarRoot)
+        assertEquals(PhoneDestination(PhoneTab.Library), local.parent())
         val nested = nav.replace(nav.current.openRelated(CatalogEntry(3, "Album", "", null, CatalogKind.Albums, a)))
         assertEquals(local, nested.withoutPlatform(a).current)
     }

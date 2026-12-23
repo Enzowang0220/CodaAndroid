@@ -107,8 +107,6 @@
     <string name="nav_track_actions">Song actions</string>
     <string name="nav_no_tracks">No songs yet</string>
     <string name="nav_library_more">My Music</string>
-    <string name="nav_music">Music</string>
-    <string name="nav_mine">My Music</string>
     <string name="nav_favorites_search">Search local favorites</string>
     <string name="nav_play_rank">Top Plays</string>
     <string name="nav_all_saved">My Collection</string>
@@ -136,4 +134,10 @@
     <string name="nav_artist_recs">Recommended Artists</string>
     <string name="nav_charts">Charts</string>
     <string name="nav_no_charts">No charts yet</string>
+    <plurals name="nav_platform_count">
+        <item quantity="one">%1$d service</item>
+        <item quantity="other">%1$d services</item>
+    </plurals>
+    <string name="nav_standard_style">Switch to standard view</string>
+    <string name="nav_cover_flow">Switch to Cover Flow</string>
 </resources>

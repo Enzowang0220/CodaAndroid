@@ -12,7 +12,6 @@ import android.graphics.PorterDuff
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -28,21 +27,31 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-internal data class ReportArtwork(val palette: ReportGradient, val cover: Bitmap?)
+internal data class ReportArtwork(val palette: ReportGradient, val cover: Bitmap?, val source: String? = null) {
+    // The page can retain the last cover while loading. Never export it for a different song.
+    fun forSharing(url: String?) = if (source == url) this else Empty
+
+    companion object { val Empty = ReportArtwork(ReportGradient.fallback, null) }
+}
 
 @Composable
-internal fun rememberReportArtwork(url: String?): ReportArtwork = key(url) {
+internal fun rememberReportArtwork(url: String?): ReportArtwork {
     val context = LocalContext.current
-    produceState(ReportArtwork(ReportGradient.fallback, null)) {
-        if (url == null) return@produceState
-        runRequest {
-            withContext(Dispatchers.IO) {
-                val source = OfflineMetadataStore.obtain(context).artworkFile(url) ?: coverUrl(url, 480)
-                val request = ImageRequest.Builder(context).data(source).size(480, 480).allowHardware(false).build()
-                val bitmap = context.imageLoader.execute(request).image?.toBitmap()
-                ReportArtwork(ReportGradient.from(bitmap), bitmap)
-            }
-        }.onSuccess { value = it }
+    return rememberReportArtwork(url) { address ->
+        withContext(Dispatchers.IO) {
+            val source = OfflineMetadataStore.obtain(context).artworkFile(address) ?: coverUrl(address, 480)
+            val request = ImageRequest.Builder(context).data(source).size(480, 480).allowHardware(false).build()
+            val bitmap = context.imageLoader.execute(request).image?.toBitmap()
+            ReportArtwork(ReportGradient.from(bitmap), bitmap, address)
+        }
+    }
+}
+
+@Composable
+internal fun rememberReportArtwork(url: String?, load: suspend (String) -> ReportArtwork): ReportArtwork {
+    if (url.isNullOrBlank()) return ReportArtwork.Empty
+    return produceState(ReportArtwork.Empty, url) {
+        value = runRequest { load(url) }.getOrDefault(ReportArtwork.Empty)
     }.value
 }
 

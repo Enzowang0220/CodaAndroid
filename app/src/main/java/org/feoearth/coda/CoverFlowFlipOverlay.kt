@@ -301,27 +301,7 @@ internal fun CoverFlowFlipOverlay(
             .background(floorColor)
             .clipToBounds(),
     ) {
-        val fullWidthPx = with(density) { maxWidth.toPx() }
-        val fullHeightPx = with(density) { maxHeight.toPx() }
-        val bottomInsetPx = with(density) { bottomInset.toPx() }
-        val horizontalInsets = currentCoverFlowHorizontalInsets()
-        val geometry = remember(
-            fullWidthPx,
-            fullHeightPx,
-            bottomInsetPx,
-            horizontalInsets.leftPx,
-            horizontalInsets.rightPx,
-            density.density,
-        ) {
-            CoverFlowGeometry.forViewport(
-                widthPx = fullWidthPx,
-                heightPx = fullHeightPx,
-                bottomInsetPx = bottomInsetPx,
-                density = density.density,
-                leftInsetPx = horizontalInsets.leftPx,
-                rightInsetPx = horizontalInsets.rightPx,
-            )
-        }
+        val geometry = rememberCoverFlowGeometry(maxWidth, maxHeight, bottomInset)
         val sideDp = with(density) { geometry.side.toDp() }
         val reflectionHeightDp = with(density) { (geometry.side * CoverFlowGeometry.REFLECTION_RATIO).toDp() }
         val pivotY = geometry.pivotY
@@ -343,7 +323,7 @@ internal fun CoverFlowFlipOverlay(
                 SlideScene(
                     state = state,
                     geometry = geometry,
-                    fullWidthPx = fullWidthPx,
+                    fullWidthPx = geometry.widthPx,
                     sideDp = sideDp,
                     reflectionHeightDp = reflectionHeightDp,
                     pivotY = pivotY,
@@ -760,7 +740,7 @@ private fun CoverFlowPlayButtonSnapshot(
     val pauses = isCurrent && (playback?.let { isPlaying } ?: playbackVisual?.isPlaying ?: isPlaying)
     val isLoading = playback?.loading(target) ?: playbackVisual?.isLoading ?: false
     val buttonSize = (sideDp * 0.17f).coerceIn(36.dp, 48.dp)
-    val iconSize = buttonSize * 0.44f
+    val iconSize = buttonSize * 0.42f
 
     Box(
         modifier = modifier
@@ -794,7 +774,6 @@ internal fun CoverFlowExitOverlay(
     val density = LocalDensity.current
     val floorColor = CoverFlowReflection.floorColor(darkTheme)
     val dir = if (forward) -1f else 1f
-    val horizontalInsets = currentCoverFlowHorizontalInsets()
 
     BoxWithConstraints(
         modifier = modifier
@@ -805,26 +784,7 @@ internal fun CoverFlowExitOverlay(
             .background(floorColor)
             .clipToBounds(),
     ) {
-        val fullWidthPx = with(density) { maxWidth.toPx() }
-        val fullHeightPx = with(density) { maxHeight.toPx() }
-        val bottomInsetPx = with(density) { bottomInset.toPx() }
-        val geometry = remember(
-            fullWidthPx,
-            fullHeightPx,
-            bottomInsetPx,
-            horizontalInsets.leftPx,
-            horizontalInsets.rightPx,
-            density.density,
-        ) {
-            CoverFlowGeometry.forViewport(
-                widthPx = fullWidthPx,
-                heightPx = fullHeightPx,
-                bottomInsetPx = bottomInsetPx,
-                density = density.density,
-                leftInsetPx = horizontalInsets.leftPx,
-                rightInsetPx = horizontalInsets.rightPx,
-            )
-        }
+        val geometry = rememberCoverFlowGeometry(maxWidth, maxHeight, bottomInset)
         val sideDp = with(density) { geometry.side.toDp() }
         val reflectionHeightDp = with(density) { (geometry.side * CoverFlowGeometry.REFLECTION_RATIO).toDp() }
         val pivotY = geometry.pivotY

@@ -4,6 +4,7 @@ package org.feoearth.coda
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -115,7 +116,7 @@ private fun DrawScope.drawElement(source: PlayerElementLayer, target: Rect, opac
 @Composable
 internal fun PlaybackGlyph(playing: Boolean, size: Dp, tint: Color, announce: Boolean = true) {
     val amount = animateFloatAsState(if (playing) 1f else 0f,
-        if (LocalReducedMotion.current) snap() else CodaMotion.press, label = "Play pause")
+        if (LocalReducedMotion.current) snap() else tween(220, easing = CodaEaseInOut), label = "Play pause")
     val label = if (announce) {
         val description = stringResource(if (playing) R.string.media_pause else R.string.media_play)
         Modifier.semantics { contentDescription = description }

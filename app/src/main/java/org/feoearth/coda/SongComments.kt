@@ -33,22 +33,24 @@ internal fun JSONArray?.objects(): List<JSONObject> = this?.let { array ->
     (0 until array.length()).mapNotNull(array::optJSONObject)
 }.orEmpty()
 
-internal fun JSONObject.string(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
-    when (val value = opt(key)) {
-        is String -> value
-        is Number -> value.toString()
-        is Boolean -> value.toString()
-        else -> null
-    }?.trim()?.takeIf(String::isNotEmpty)
-}
+// Track and queue readers visit dozens of fields per song. A single key
+// should not allocate a vararg array or copy it through another accessor.
+internal fun JSONObject.string(key: String): String? = when (val value = opt(key)) {
+    is String -> value
+    is Number -> value.toString()
+    is Boolean -> value.toString()
+    else -> null
+}?.trim()?.takeIf(String::isNotEmpty)
+
+internal fun JSONObject.string(vararg keys: String): String? = keys.firstNotNullOfOrNull { string(it) }
 
 /** Text-only accessor for provider values that are about to become user-visible metadata. */
-internal fun JSONObject.text(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
-    (opt(key) as? String).safeDisplayText()
-}
+internal fun JSONObject.text(key: String): String? = (opt(key) as? String).safeDisplayText()
+internal fun JSONObject.text(vararg keys: String): String? = keys.firstNotNullOfOrNull { text(it) }
 
 /** Alias that makes the user-visible intent explicit at provider parsing call sites. */
-internal fun JSONObject.displayText(vararg keys: String): String? = text(*keys)
+internal fun JSONObject.displayText(key: String): String? = text(key)
+internal fun JSONObject.displayText(vararg keys: String): String? = keys.firstNotNullOfOrNull { text(it) }
 
 /** Reject serialized containers and control characters at a display boundary. */
 internal fun String?.safeDisplayText(): String? {

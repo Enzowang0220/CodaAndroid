@@ -167,10 +167,10 @@ internal fun MusicAccountSwitcher(
     var removing by remember { mutableStateOf<SavedMusicAccount?>(null) }
     val editing = rememberPlatformReorder(accounts.directory)
     val reordering = editing?.value == true
-    GlassPlaylistWindow("账号与平台", dismiss, actions = {
+    GlassPlaylistWindow("账号与平台", dismiss, actions = { close ->
         PlatformReorderButton(editing, done = "完成排序")
         TextButton(onClick = { onSettings(SettingsPage.Overview) }) { Text("账号设置") }
-        TextButton(onClick = dismiss) { Text("完成") }
+        TextButton(onClick = close) { Text("完成") }
     }) {
         AccountScrollColumn(420.dp, 10.dp) {
             MusicAccountCards(model, reorder = reordering, login = { adding = it }, remove = { removing = it })

@@ -15,7 +15,7 @@ import java.net.UnknownHostException
 import javax.net.SocketFactory
 
 internal class PluginDnsBlocked(val synthetic: Boolean, val reason: String =
-    if (synthetic) "Fake-IP 需要当前 VPN 接管或可信系统代理" else "DNS 未返回可访问的公网地址"
+    if (synthetic) "Fake-IP 路由未通过校验，请检查网关、VPN 或系统代理" else "DNS 未返回可访问的公网地址"
 ) : UnknownHostException(reason)
 internal enum class PluginTunnelKind { Selection, Unsupported, Resolution, Connect, Timeout, Closed, InvalidResponse, Rejected }
 

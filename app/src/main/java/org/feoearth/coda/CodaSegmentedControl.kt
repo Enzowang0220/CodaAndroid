@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package org.feoearth.coda
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -18,8 +16,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -45,12 +41,9 @@ internal fun CodaSegmentedControl(
     require(selected in options.indices)
     val count = options.size
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val reduced = LocalReducedMotion.current
     val colors = MaterialTheme.colorScheme
     val dark = colors.isDarkAppearance()
     val position = rememberRailPosition(selected.toFloat(), count)
-    val current by rememberUpdatedState(selected)
-    val commit by rememberUpdatedState(onSelect)
     val active by remember(position, selected) { derivedStateOf { position.finger?.roundToInt() ?: selected } }
     val presses = remember(count) { List(count) { MutableInteractionSource() } }
     val selectedPress by presses[selected].collectIsPressedAsState()
@@ -80,37 +73,20 @@ internal fun CodaSegmentedControl(
                 Spacer(pill.background(colors.primary.copy(alpha = .12f), CircleShape))
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp).selectableGroup()
-            .pointerInput(count, rtl, enabled) {
-                if (!enabled) return@pointerInput
-                try {
-                    detectHorizontalDragGestures(
-                        onDragStart = { position.finger = railPosition(it.x, size.width, count, rtl) },
-                        onHorizontalDrag = { change, _ ->
-                            position.finger = railPosition(change.position.x, size.width, count, rtl)
-                            change.consume()
-                        },
-                        onDragEnd = {
-                            val next = position.value.roundToInt()
-                            position.release()
-                            if (next != current) commit(next)
-                        },
-                        onDragCancel = position::release,
-                    )
-                } finally { if (position.dragging) position.release() }
-            }, verticalAlignment = Alignment.CenterVertically) {
+        val gesture = if (!enabled || count < 2) Modifier else Modifier.railDrag(position, rtl, count) { next ->
+            if (next != selected) onSelect(next)
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp).selectableGroup().then(gesture),
+            verticalAlignment = Alignment.CenterVertically) {
             options.forEachIndexed { index, title ->
                 val interaction = presses[index]
-                val pressed by interaction.collectIsPressedAsState()
                 val focused by interaction.collectIsFocusedAsState()
-                val scale = animateFloatAsState(if (pressed && !reduced) .95f else 1f,
-                    if (reduced) snap() else CodaMotion.press, label = "Segment press")
                 Box(Modifier.weight(1f).heightIn(min = 48.dp)
                     .then(if (focused) Modifier.border(2.dp, colors.primary, CircleShape) else Modifier)
                     .selectable(enabled = enabled, selected = selected == index, interactionSource = interaction, indication = null,
                         role = Role.RadioButton) { if (selected != index) onSelect(index) }
                     .padding(horizontal = 4.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
-                    Text(title, Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value },
+                    Text(title, Modifier.indication(interaction, pressIndication(PressFeedback.Segment, colors.onSurface)),
                         color = if (active == index) colors.onSurface else colors.onSurfaceVariant,
                         fontSize = 14.sp, lineHeight = 18.sp, textAlign = TextAlign.Center,
                         fontWeight = if (active == index) FontWeight.SemiBold else FontWeight.Normal)

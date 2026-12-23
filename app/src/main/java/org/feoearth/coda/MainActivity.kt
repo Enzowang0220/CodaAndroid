@@ -29,7 +29,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.lifecycleScope
-import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -393,7 +392,7 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
         AndroidLyricPreferences(library.preferences),
         app)
     internal val lyricFiles = LyricFileActions(viewModelScope, localLyrics, lyricCache, lyricsStore)
-    internal val queueControls = PlaybackQueueControls { controller }
+    internal val queueControls = PlaybackQueueControls(onSelection = { requests.cancel() }) { controller }
     internal val listeningQueue = PlayerQueue.listening
     internal val customSources by lazy(LazyThreadSafetyMode.NONE) { LxSource.obtain(app) }
     internal val playbackSources by lazy(LazyThreadSafetyMode.NONE) {
@@ -416,7 +415,8 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
     private var playbackOutputCollectorJob: Job? = null
     private var playbackPreferencesCollectorJob: Job? = null
     private var playerListener: Player.Listener? = null
-    private var pendingPlaybackRequest by mutableStateOf<Pair<List<MediaItem>, Int>?>(null)
+    private val requests = PlaybackRequests(viewModelScope, connection::connect,
+        ::cancelPendingSelections, ::retirePlaybackContinuation, onError = { playbackError = it })
 
     private var songComments: SongCommentThreads? = null
     private var chartJob: Job? = null
@@ -429,9 +429,9 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
         private set
     private var chartProvider by mutableStateOf<MusicProvider?>(null)
     private var previewJob: Job? = null
-    private var sidebarPlaybackJob: Job? = null
+    private var playlistPlaybackJob: Job? = null
     private var featuredPlaybackJob: Job? = null
-    private var sidebarPlaybackProvider: MusicProvider? = null
+    private var playlistPlaybackProvider: MusicProvider? = null
     private var pendingRadioProvider: MusicProvider? = null
     private var previewEntry: CatalogEntry? = null
     private val homePreviewJobs = mutableMapOf<CatalogEntry, Job>()
@@ -502,7 +502,7 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
     private val playbackQueue get() = queueControls.state.value
     internal val clock: PlaybackClock = PlaybackClock(viewModelScope,
         controller = { controller?.takeIf { it.isConnected } }, onMediaChanged = ::updatePlayer)
-    private val transport get() = if (pendingPlaybackRequest != null) PlaybackTransport.Initializing else clock.transport
+    private val transport get() = if (requests.pending) PlaybackTransport.Initializing else clock.transport
     val playing get() = transport == PlaybackTransport.Playing
     internal val playbackRequested get() = transport.requested
     val buffering get() = transport.loading
@@ -527,16 +527,16 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
         private set
 
     internal val sync = DeviceSync(app, viewModelScope, queueControls,
-        canPublish = { controller?.isConnected == true && current != null && !playingPreview },
-        emptyQueue = { controller?.let { it.isConnected && it.mediaItemCount == 0 } == true &&
-            playbackQueue.slots.isEmpty() && withContext(Dispatchers.IO) { !hasPersistedPlaybackQueue() } },
+        canPublish = { !requests.pending && controller?.isConnected == true && current != null && !playingPreview },
+        emptyQueue = { !requests.pending && controller?.let { it.isConnected && it.mediaItemCount == 0 } == true &&
+            playbackQueue.slots.isEmpty() && withContext(Dispatchers.IO) { !library.preferences.hasPersistedPlaybackQueue() } },
         ensurePlayer = { connection.connect() },
         ready = { startupAccountsRestored && musicAccounts.initialized },
         applied = {
             showTranslation = library.preferences.getBoolean("lyrics-translation", true)
             showRomanization = library.preferences.showLyricRomanization
             playbackSources.refreshPreferences()
-        }, resumed = ::resetPlaybackContinuation)
+        }, resumed = { cancelPendingSelections(); retirePlaybackContinuation() })
 
     private val libraryObserver = SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
         when (key) {
@@ -607,7 +607,7 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
         // In full recovery a broken service or saved queue cannot prevent opening diagnostics.
         // Explicit play requests and media deep links still bind through PlaybackConnection.
         if (RuntimeSafety.mode.extensions) startupScheduler.enqueue("playback-session", StartupTaskScheduler.Priority.PLAYBACK_SESSION) {
-            if (playbackQueue.slots.isNotEmpty() || withContext(Dispatchers.IO) { hasPersistedPlaybackQueue() }) {
+            if (playbackQueue.slots.isNotEmpty() || withContext(Dispatchers.IO) { library.preferences.hasPersistedPlaybackQueue() }) {
                 connection.connect()
             }
         }
@@ -634,18 +634,6 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
                 prewarmGlassCapabilities(app)
             }
         }
-    }
-
-    private fun hasPersistedPlaybackQueue(): Boolean {
-        val arrangement = library.preferences.getString("queue-arrangement", null)
-        if (arrangement != null) {
-            return runCatching {
-                org.json.JSONObject(arrangement).optJSONArray("slots")?.length()?.let { it > 0 } == true
-            }.getOrDefault(false)
-        }
-        return runCatching {
-            org.json.JSONArray(library.preferences.getString("queue", "[]")).length() > 0
-        }.getOrDefault(false)
     }
 
     /** Called only after the first drawing pass; queued work still waits for foreground visibility. */
@@ -924,6 +912,7 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
     }
 
     private fun resetProviderViews(provider: MusicProvider) {
+        requests.invalidate(provider)
         scriptLibrary.invalidate(provider)
         catalogSearch.clear()
         artistAlbums.keys.filter { it.provider == provider }.forEach {
@@ -958,7 +947,7 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
         }
         heartbeatJob?.cancel()
         if (provider == listeningQueue.provider) listeningQueue.reset()
-        if (sidebarPlaybackProvider == provider) cancelSidebarPlayback()
+        if (playlistPlaybackProvider == provider) cancelPlaylistPlayback()
         collections.keys.filter { it.provider == provider }.forEach {
             collectionJobs.remove(it)?.cancel()
             collections.remove(it)
@@ -1052,9 +1041,9 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
             togglePlay()
             return
         }
-        radioStartJob?.cancel()
-        pendingRadioProvider = provider
         val adapter = provider.scriptPlatform() ?: return
+        requests.beginSelection()
+        pendingRadioProvider = provider
         radioStartJob = viewModelScope.launch {
             try {
                 val tracks = withContext(Dispatchers.IO) { ScriptDiscovery(adapter).radio(guess) }
@@ -1069,7 +1058,7 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
             } catch (error: Exception) {
                 playbackError = error.localizedMessage ?: "私人漫游启动失败"
             } finally {
-                if (pendingRadioProvider == provider) pendingRadioProvider = null
+                if (isActive && pendingRadioProvider == provider) pendingRadioProvider = null
             }
         }
     }
@@ -1085,7 +1074,7 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
         val owner = PlaybackStreams.accountScope(provider)
         if (mode == null || owner == null) return play(tracks, index)
         val radio = RadioState(mode, carDigest(owner))
-        playItems(tracks.map { it.mediaItemFrom(0, radio = radio) }, index)
+        requests.play(tracks, index, provider) { it.mediaItemFrom(0, radio = radio) }
     }
 
     internal fun trashRadioSong() {
@@ -1104,7 +1093,7 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
     internal fun startHomeHeartbeat(provider: MusicProvider) {
         provider.scriptPlatform()?.let { adapter ->
             val playlist = profilePlaylists(provider).firstOrNull { it.likedList }
-            heartbeatJob?.cancel()
+            requests.beginSelection()
             heartbeatJob = viewModelScope.launch {
                 runRequest { withContext(Dispatchers.IO) {
                     val liked = if (adapter.has("library@1", "getLikedSongs"))
@@ -1121,7 +1110,7 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
     internal fun playHeartbeat(entry: CatalogEntry, track: Track) {
         entry.provider.scriptPlatform()?.let { adapter ->
             if (entry.provider != track.playbackProvider) return
-            heartbeatJob?.cancel()
+            requests.beginSelection()
             heartbeatJob = viewModelScope.launch {
                 runRequest { withContext(Dispatchers.IO) { ScriptDiscovery(adapter).intelligence(track, entry) } }
                     .onSuccess { play(it, 0) }.onFailure { playbackError = "心动模式启动失败" }
@@ -1412,7 +1401,7 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
             play(cached, 0)
             return
         }
-        featuredPlaybackJob?.cancel()
+        requests.beginSelection()
         val queueRevision = playbackQueue.generation
         val playingSlot = playbackQueue.currentId
         featuredPlaybackJob = viewModelScope.launch {
@@ -1429,23 +1418,23 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
         }
     }
 
-    internal fun playSidebarPlaylist(entry: CatalogEntry) {
+    internal fun playLibraryPlaylist(entry: CatalogEntry) {
         if (profilePlaylists(entry.provider).none { it.matches(entry) }) return
         val cached = collections[collectionKey(entry)]?.tracks.orEmpty()
         if (cached.isNotEmpty()) {
             play(cached, 0)
             return
         }
-        sidebarPlaybackJob?.cancel()
-        sidebarPlaybackProvider = entry.provider
+        requests.beginSelection()
+        playlistPlaybackProvider = entry.provider
         val queueRevision = playbackQueue.generation
         val playingSlot = playbackQueue.currentId
-        sidebarPlaybackJob = viewModelScope.launch {
+        playlistPlaybackJob = viewModelScope.launch {
             try {
                 val tracks = readCollection(entry).tracks
                 if (profilePlaylists(entry.provider).none { it.matches(entry) } ||
                     playbackQueue.generation != queueRevision || playbackQueue.currentId != playingSlot) return@launch
-                sidebarPlaybackJob = null
+                playlistPlaybackJob = null
                 if (tracks.isNotEmpty()) play(tracks, 0) else playbackError = "歌单暂无歌曲"
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1453,81 +1442,65 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
                 playbackError = "歌单加载失败"
             } finally {
                 if (isActive) {
-                    sidebarPlaybackJob = null
-                    if (sidebarPlaybackProvider == entry.provider) sidebarPlaybackProvider = null
+                    playlistPlaybackJob = null
+                    if (playlistPlaybackProvider == entry.provider) playlistPlaybackProvider = null
                 }
             }
         }
     }
 
     internal fun startListeningFeed(feed: ListeningFeed, provider: MusicProvider) {
-        viewModelScope.launch {
-            if (connection.connect() == null) return@launch
-            val adapter = provider.scriptPlatform() ?: return@launch
-            listeningQueue.start(viewModelScope, feed, ListeningFeedSession(adapter)) { tracks ->
-                val items = tracks.map { it.mediaItemFrom(0) }
-                playItems(items, 0)
-                items.mapNotNullTo(hashSetOf()) { it.queueSlotId() }
-            }
+        val adapter = provider.scriptPlatform() ?: return
+        requests.cancel()
+        // start() deduplicates taps on the same pending scene itself.
+        cancelPendingCatalogPlayback()
+        listeningQueue.start(viewModelScope, feed, ListeningFeedSession(adapter),
+            ready = { connection.connect() != null }) { tracks ->
+            val items = tracks.map { it.mediaItemFrom(0) }
+            requests.playPrepared(items, 0, provider)
+            items.mapNotNullTo(hashSetOf()) { it.queueSlotId() }
         }
     }
 
     internal fun play(tracks: List<Track>, index: Int, source: Long = 0, intent: PlaybackIntent = PlaybackIntent.Normal) {
-        if (index !in tracks.indices) return
-        playItems(tracks.map { it.mediaItemFrom(source, intent) }, index)
+        requests.play(tracks, index, tracks.getOrNull(index)?.playbackProvider) { it.mediaItemFrom(source, intent) }
     }
 
     internal fun playDownloads(records: List<OfflineAudioRecord>, index: Int) {
-        if (index !in records.indices) return
-        playItems(records.map { it.track.mediaItemFrom(0, PlaybackIntent.Download, it.scope) }, index)
-    }
-
-    private fun playItems(items: List<MediaItem>, index: Int) {
-        val player = controller
-        if (player == null || !player.isConnected) {
-            val request = items to index
-            pendingPlaybackRequest = request
-            viewModelScope.launch {
-                val connected = connection.connect()
-                if (pendingPlaybackRequest !== request) return@launch
-                pendingPlaybackRequest = null
-                if (connected != null) startPlayback(connected, request)
-            }
-            return
+        requests.play(records, index, records.getOrNull(index)?.downloadPlatform) {
+            it.track.mediaItemFrom(0, PlaybackIntent.Download, it.scope)
         }
-        pendingPlaybackRequest = null
-        startPlayback(player, items to index)
     }
 
-    private fun startPlayback(player: MediaController, request: Pair<List<MediaItem>, Int>) {
-        resetPlaybackContinuation()
-        playbackError = null
-        RuntimeAccess.selected(request.first[request.second].queueSlotId())
-        player.setMediaItems(request.first, request.second, 0)
-        player.prepare()
-        player.play()
+    private fun cancelPendingSelections() {
+        listeningQueue.cancelSelection()
+        cancelPendingCatalogPlayback()
     }
 
-    private fun resetPlaybackContinuation() {
-        listeningQueue.reset()
+    private fun cancelPendingCatalogPlayback() {
         heartbeatJob?.cancel()
         radioStartJob?.cancel()
-        personalFmPlaying = false
-        fmSource = null
-        cancelSidebarPlayback()
+        pendingRadioProvider = null
+        cancelPlaylistPlayback()
     }
 
-    private fun cancelSidebarPlayback() {
-        sidebarPlaybackJob?.cancel()
-        sidebarPlaybackJob = null
-        sidebarPlaybackProvider = null
+    private fun retirePlaybackContinuation() {
+        listeningQueue.reset()
+        personalFmPlaying = false
+        fmSource = null
+    }
+
+    private fun cancelPlaylistPlayback() {
+        playlistPlaybackJob?.cancel()
+        playlistPlaybackJob = null
+        playlistPlaybackProvider = null
         featuredPlaybackJob?.cancel()
         featuredPlaybackJob = null
     }
 
     fun togglePlay() {
-        if (pendingPlaybackRequest != null) {
-            pendingPlaybackRequest = null
+        if (requests.pending) {
+            requests.cancel()
             clock.refresh()
             return
         }
@@ -1554,10 +1527,18 @@ class CodaModel(private val app: android.app.Application) : AndroidViewModel(app
         }
     }
 
-    fun previous() { if (!personalFmPlaying) controller?.seekToPrevious() }
-    fun next() { controller?.seekToNextMediaItem() }
+    fun previous() {
+        if (personalFmPlaying) return
+        requests.cancel()
+        controller?.seekToPrevious()
+    }
+
+    fun next() {
+        requests.cancel()
+        controller?.seekToNextMediaItem()
+    }
     fun seek(value: Long, expectedEpoch: Long): Boolean =
-        pendingPlaybackRequest == null && clock.seek(value, expectedEpoch)
+        !requests.pending && clock.seek(value, expectedEpoch)
 
     fun changeLyricOffset(milliseconds: Long) {
         val id = lyricsStore.storageId ?: return

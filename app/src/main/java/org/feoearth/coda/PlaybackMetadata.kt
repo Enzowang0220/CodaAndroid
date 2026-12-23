@@ -151,8 +151,8 @@ internal class PlaybackMetadata(raw: Track) {
         if (track.artists.isEmpty() || hit.artists.isEmpty()) return null
         // An annotation shared by two unrelated songs ("2024", "OST", etc.)
         // isn't a translation. At least one actual name must be accounted for.
-        if (title.base != other.title.base && title.base !in other.title.names(hit.aliases) &&
-            other.title.base !in title.names(track.aliases)) return null
+        if (title.base != other.title.base && !other.title.hasName(title.base, hit.aliases) &&
+            !title.hasName(other.title.base, track.aliases)) return null
         if (editions != other.editions && !omittedEdition(other)) return null
         val unlabelledLive = "live" in title.versions && (track.album.isBlank() || hit.album.isBlank())
         if (!unlabelledLive && (showEpisode.containsMatchIn(track.album) || showEpisode.containsMatchIn(hit.album)) &&

@@ -12,7 +12,6 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
@@ -24,12 +23,10 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import coil3.request.ImageRequest
 
 internal enum class CoverSlot { Mini, Large, Panel }
 
@@ -121,12 +118,6 @@ internal fun BoxScope.PlayerCoverOverlay(
     val layer = if (dockOrigin == null) Modifier else with(PlayerDrawLayer.Artwork) { Modifier.playerLayer() }
     val panel by animateFloatAsState(if (anchors.panel) 1f else 0f,
         if (reduced) snap() else tween(300), label = "Artwork panel position")
-    val context = LocalContext.current
-    val request = remember(context, track.artwork) {
-        track.artwork?.let { url ->
-            ImageRequest.Builder(context).data(coverUrl(url, 768)).size(768).build()
-        }
-    }
     // One retained image layer spans the fixed dock and full viewports.
     Box(Modifier.matchParentSize().then(layer), contentAlignment = AbsoluteAlignment.TopLeft) {
         Artwork(track, Modifier.size(256.dp).then(modifier).graphicsLayer {
@@ -148,7 +139,7 @@ internal fun BoxScope.PlayerCoverOverlay(
                 shadowElevation = pose.shadow / scaleX
                 clip = true
             }
-        }, radius = 0.dp, pixels = 768, imageRequest = request)
+        }, radius = 0.dp, pixels = 768, fixedSize = true)
     }
 }
 

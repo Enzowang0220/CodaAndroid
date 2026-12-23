@@ -115,34 +115,30 @@ internal class PlaybackSpectrum : AutoCloseable {
             fill = 0
             epoch = generation
         }
-        val pcm = buffer.duplicate().order(ByteOrder.nativeOrder())
-        pcm.limit(end).position(start)
         val ch = channels
         val enc = encoding
-        val invCh16 = 1f / (32768f * ch)
-        val invCh = 1f / ch
-        while (pcm.remaining() >= frameBytes) {
+        val bytes = frameBytes
+        // The sink owns the buffer, including its position and mark. Common
+        // decoder outputs can be sampled with absolute reads and no view allocation.
+        val direct = ch in 1..2 && (enc == C.ENCODING_PCM_16BIT || enc == C.ENCODING_PCM_FLOAT)
+        val pcm = if (direct && buffer.order() == ByteOrder.nativeOrder()) buffer
+            else buffer.duplicate().order(ByteOrder.nativeOrder())
+        var position = start
+        var remaining = (end - start) / bytes
+        while (remaining > 0) {
+            // The producer owns the entire unpublished block. Check ring
+            // capacity once for this span of frames.
             val write = written.get()
-            val block = input[write and (input.size - 1)]
             if (write - read.get() >= input.size) {
                 number++
                 return
             }
-            block.pcm[fill++] = when {
-                enc == C.ENCODING_PCM_16BIT && ch == 2 -> (pcm.short.toInt() + pcm.short.toInt()) * invCh16
-                enc == C.ENCODING_PCM_16BIT && ch == 1 -> pcm.short * (1f / 32768f)
-                enc == C.ENCODING_PCM_FLOAT && ch == 2 -> {
-                    val l = pcm.float.let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
-                    val r = pcm.float.let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
-                    (l + r) * .5f
-                }
-                enc == C.ENCODING_PCM_FLOAT && ch == 1 -> pcm.float.let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
-                else -> {
-                    var sum = 0f
-                    for (c in 0 until ch) sum += readPcm(pcm, enc)
-                    sum * invCh
-                }
-            }
+            val block = input[write and (input.size - 1)]
+            val count = minOf(Hop - fill, remaining)
+            copySpectrumPcm(pcm, position, ch, enc, block.pcm, fill, count)
+            position += count * bytes
+            remaining -= count
+            fill += count
             if (fill == Hop) {
                 fill = 0
                 block.number = number++
@@ -193,6 +189,45 @@ internal class PlaybackSpectrum : AutoCloseable {
         LockSupport.unpark(worker)
     }
 }
+
+/** Downmix one contiguous part of a hop. For uncommon formats [pcm] is
+ * the producer's private view. The common paths only use absolute reads. */
+@OptIn(UnstableApi::class)
+internal fun copySpectrumPcm(
+    pcm: ByteBuffer, start: Int, channels: Int, encoding: Int, output: FloatArray, offset: Int, count: Int,
+) {
+    var pos = start
+    val end = offset + count
+    when {
+        encoding == C.ENCODING_PCM_16BIT && channels == 2 -> for (i in offset until end) {
+            output[i] = (pcm.getShort(pos).toInt() + pcm.getShort(pos + 2).toInt()) * (1f / 65536f)
+            pos += 4
+        }
+        encoding == C.ENCODING_PCM_16BIT && channels == 1 -> for (i in offset until end) {
+            output[i] = pcm.getShort(pos) * (1f / 32768f)
+            pos += 2
+        }
+        encoding == C.ENCODING_PCM_FLOAT && channels == 2 -> for (i in offset until end) {
+            output[i] = (pcm.getFloat(pos).unitSample() + pcm.getFloat(pos + 4).unitSample()) * .5f
+            pos += 8
+        }
+        encoding == C.ENCODING_PCM_FLOAT && channels == 1 -> for (i in offset until end) {
+            output[i] = pcm.getFloat(pos).unitSample()
+            pos += 4
+        }
+        else -> {
+            pcm.position(start)
+            val scale = 1f / channels
+            for (i in offset until end) {
+                var sum = 0f
+                for (c in 0 until channels) sum += readPcm(pcm, encoding)
+                output[i] = sum * scale
+            }
+        }
+    }
+}
+
+private fun Float.unitSample() = if (isFinite()) coerceIn(-1f, 1f) else 0f
 
 /** Observe only newly consumed bytes, including the float path that bypasses PCM processors. */
 @OptIn(UnstableApi::class)
@@ -289,7 +324,7 @@ internal fun readPcm(pcm: ByteBuffer, encoding: Int): Float = when (encoding) {
         ((pcm.get().toInt() shl 16) or (mid shl 8) or lo) * (1f / 8388608f)
     }
     C.ENCODING_PCM_32BIT -> pcm.int * (1f / 2147483648f)
-    C.ENCODING_PCM_FLOAT -> pcm.float.let { if (it.isFinite()) it.coerceIn(-1f, 1f) else 0f }
+    C.ENCODING_PCM_FLOAT -> pcm.float.unitSample()
     else -> 0f
 }
 

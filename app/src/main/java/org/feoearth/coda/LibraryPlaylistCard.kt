@@ -62,7 +62,8 @@ internal fun LibraryPlaylistCard(
     val show = { if (item.current(model)) open(entry) }
     Box(modifier) {
         Column(Modifier.fillMaxWidth().clip(ContinuousGlassShape(10.dp))
-            .combinedClickable(onClick = show, onLongClickLabel = "歌单操作", onLongClick = { menu.open() })) {
+            .combinedClickable(null, pressIndication(PressFeedback.Card), onClick = show,
+                onLongClickLabel = "歌单操作", onLongClick = { menu.open() })) {
             Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
                 Artwork(entry.displayTrack(), Modifier.fillMaxSize(), CatalogCoverRadius, continuous = true)
                 Row(Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha = .58f), CircleShape)
@@ -81,7 +82,7 @@ internal fun LibraryPlaylistCard(
         CodaMenu(menu, title, anchorVisible = visible, alignment = Alignment.Start) {
             CodaMenuItem("播放", PlayerIcons.Play) {
                 menu.dismiss()
-                if (item.current(model)) model.playSidebarPlaylist(entry)
+                if (item.current(model)) model.playLibraryPlaylist(entry)
             }
             CodaMenuItem("打开歌单", PlayerIcons.Note) { menu.dismiss(); show() }
             val actions = item.changes(model)

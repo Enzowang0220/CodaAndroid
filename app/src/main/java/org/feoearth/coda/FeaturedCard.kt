@@ -2,15 +2,12 @@
 // Ported from Coda 0.1.7 FeaturedCard.swift.
 package org.feoearth.coda
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +33,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.platform.LocalDensity
@@ -72,20 +68,13 @@ internal fun FeaturedCard(
     onPlay: () -> Unit,
 ) {
     val palette = pluginPalette(provider)
-    val motionEnabled = !LocalReducedMotion.current
     val menu = rememberCodaMenuState()
     val pressed = remember { MutableInteractionSource() }
-    val isPressed by pressed.collectIsPressedAsState()
     val visibleHeadline = headline.safeDisplayText().orEmpty().ifEmpty { provider.label }
     val visibleCaption = caption.safeDisplayText().orEmpty()
     val visibleDetail = detail.safeDisplayText().orEmpty()
-    val scale by animateFloatAsState(
-        if (isPressed && motionEnabled) .97f else 1f,
-        if (motionEnabled) spring(.7f, 500f) else snap(),
-        label = "Featured press",
-    )
     val description = featuredCardDescription(provider, visibleHeadline, visibleDetail)
-    Box(Modifier.size(CardWidth, CardHeight).graphicsLayer { scaleX = scale; scaleY = scale }) {
+    Box(Modifier.size(CardWidth, CardHeight).indication(pressed, pressIndication(PressFeedback.Card))) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -189,10 +178,10 @@ private fun FeaturedPlayButton(tint: Color, modifier: Modifier, onPlay: () -> Un
         modifier
             .padding(9.dp)
             .size(36.dp)
+            .clickable(null, pressIndication(PressFeedback.Action), role = Role.Button, onClick = onPlay, onClickLabel = "播放")
             .shadow(6.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(.2f), spotColor = Color.Black.copy(.2f))
             .clip(CircleShape)
             .background(Color.White)
-            .clickable(role = Role.Button, onClick = onPlay, onClickLabel = "播放")
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {

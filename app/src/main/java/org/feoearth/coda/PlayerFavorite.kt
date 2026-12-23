@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package org.feoearth.coda
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -61,17 +65,46 @@ internal fun FavoriteGlyph(
     liked: Boolean?, tint: Color, modifier: Modifier = Modifier.size(22.dp),
     selectedIcon: ImageVector = PlayerIcons.StarFilled,
 ) {
-    val fill by animateFloatAsState(if (liked == true) 1f else 0f, CodaMotion.fade(), label = "Favorite selection")
-    Box(modifier) {
+    val reduced = LocalReducedMotion.current
+    val selection = animateFloatAsState(if (liked == true) 1f else 0f,
+        if (reduced) snap() else tween(180, easing = CodaEaseInOut), label = "Favorite selection")
+    val bounce = favoriteBounce(liked, reduced)
+    Box(modifier.graphicsLayer {
+        scaleX = bounce.value
+        scaleY = scaleX
+    }) {
         Icon(PlayerIcons.Star, null, Modifier.matchParentSize().graphicsLayer {
+            val fill = selection.value
             alpha = 1f - fill
             scaleX = 1f - .24f * fill
             scaleY = scaleX
         }, tint)
         Icon(selectedIcon, null, Modifier.matchParentSize().graphicsLayer {
+            val fill = selection.value
             alpha = fill
             scaleX = .76f + .24f * fill
             scaleY = scaleX
         }, tint)
     }
+}
+
+/** Only a known change to liked should pulse. Resolving an unknown state or mounting
+ * an already liked song (including after switching layouts) is not a new favorite. */
+@Composable
+internal fun favoriteBounce(liked: Boolean?, reduced: Boolean): State<Float> {
+    val scale = remember { Animatable(1f) }
+    var previous by remember { mutableStateOf(liked) }
+    LaunchedEffect(liked, reduced) {
+        val added = previous == false && liked == true
+        previous = liked
+        when {
+            reduced -> scale.snapTo(1f)
+            added -> {
+                scale.animateTo(1.12f, tween(100, easing = CodaEaseOut))
+                scale.animateTo(1f, spring(.6f, 504f, visibilityThreshold = .001f))
+            }
+            scale.value != 1f -> scale.animateTo(1f, tween(120, easing = CodaEaseOut))
+        }
+    }
+    return scale.asState()
 }

@@ -62,6 +62,12 @@ internal class ScriptPlatformAdapter(val provider: MusicProvider) : PlatformAdap
     fun suggestions(keyword: String) = optional("search@1", "suggestions", keyword, 8)
         .scriptStrings().map { SearchKeyword(it) }
 
+    fun lyricCandidates(query: LyricMatchQuery): List<Track> {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        val hits = PluginHub.searchForLyrics(provider, query, revision).checkedScriptRows().scriptTracks(provider)
+        return completeSongs(hits.take(LyricMatchQuery.LIMIT))
+    }
+
     fun playbackCandidates(keyword: String, original: PlaybackMetadata): List<Track> {
         val hits = call("search@1", "searchSongs", keyword, PLAYBACK_HITS, 0)
             .checkedScriptRows().scriptTracks(provider)

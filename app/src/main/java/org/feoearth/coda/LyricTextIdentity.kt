@@ -69,9 +69,9 @@ internal object LyricTextIdentity {
     )
 
     private val tables: Tables by lazy { loadTables() }
-    private val keyCache = FastLruCache<String, String>(2048)
-    private val sungCache = FastLruCache<String, String>(2048)
-    private val artistCache = FastLruCache<String, String>(2048)
+    private val keyCache = FastLruCache<String, String>(2048, clearOnLowMemory = true)
+    private val sungCache = FastLruCache<String, String>(2048, clearOnLowMemory = true)
+    private val artistCache = FastLruCache<String, String>(2048, clearOnLowMemory = true)
 
     private val shinjitaiBmp: CharArray by lazy {
         val arr = CharArray(65536)

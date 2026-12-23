@@ -168,7 +168,7 @@ class BluetoothLyricsTest {
         }
         try {
             withTimeout(5000L) {
-                val result = async { bluetoothLyricDocuments(request) { fallback }.first() }
+                val result = async { serviceLyricDocuments(request) { fallback }.first() }
                 val wrong = LyricRequest(track.copy(id = "qq:other"))
                 PlaybackLyricDocuments.publish(owner, wrong, LyricsState(selection = selected.copy(document = LyricDocument())))
                 started.await()

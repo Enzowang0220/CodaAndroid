@@ -39,15 +39,20 @@ internal fun LibraryPlaylistOrderWindow(
 ) {
     var items by remember { mutableStateOf(initial) }
     val keys = items.map { it.key }
-    GlassPlaylistWindow("调整歌单顺序", dismiss, actions = {
-        TextButton(dismiss) { Text("取消") }
-        CodaAction(onClick = { save(keys, false) }, prominent = true) { Text("完成") }
+    val motion = rememberPanelMotion(dismiss)
+    fun applyOrder(reset: Boolean) {
+        save(keys, reset)
+        motion.close()
+    }
+    GlassPlaylistWindow("调整歌单顺序", dismiss, motion = motion, actions = { close ->
+        TextButton(close) { Text("取消") }
+        CodaAction(onClick = { applyOrder(false) }, prominent = true) { Text("完成") }
     }) {
         Text("拖动歌单调整顺序，新歌单会排在最前。", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box(Modifier.fillMaxWidth().weight(1f, fill = false)) {
             PlaylistOrderList(items) { from, to -> items = items.movePlaylist(from, to) }
         }
-        TextButton({ save(keys, true) }) { Text("恢复默认顺序") }
+        TextButton({ applyOrder(true) }) { Text("恢复默认顺序") }
     }
 }
 

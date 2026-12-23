@@ -84,7 +84,7 @@ internal class LyricDiscovery(private val gateway: LyricGateway, private val sea
             when {
                 source == LyricSource.Amll -> (gateway as? ProviderLyricGateway)?.amll != null
                 source == native || provider == null -> true
-                else -> PluginHub.allowed(provider, "automatic")
+                else -> PluginHub.canMatchLyrics(provider)
             }
         }
         val priority = (listOfNotNull(native) + LyricSourcePreference.priority).distinct().filter { it in eligible }

@@ -4,6 +4,7 @@ package org.feoearth.coda
 import android.content.Context
 import android.graphics.*
 import android.os.Build
+import android.util.DisplayMetrics
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
@@ -13,6 +14,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 private fun Int.alphaAt(fraction: Float) = ColorUtils.setAlphaComponent(this, (fraction.coerceIn(0f, 1f) * 255).roundToInt())
 private fun Int.mix(other: Int, amount: Float) = ColorUtils.blendARGB(this, other, amount)
@@ -58,8 +60,21 @@ internal fun widgetColors(context: Context, style: WidgetStyle, cover: Bitmap?, 
     }
 }
 
-/** Small fixed-size assets for RemoteViews. No screen capture, live blur or wallpaper access. */
+/** RemoteViews caches bitmaps across all responsive layouts. Reserve the sharp foreground
+ * first and spend the rest on the shared set of backgrounds, never a full-screen bitmap. */
+internal class WidgetPixels(metrics: DisplayMetrics) {
+    private val budget = (metrics.widthPixels.toLong() * metrics.heightPixels / 2)
+        .coerceIn(150L * 1024, 768L * 1024).toFloat()
+    private val backgrounds = 152 * 68 + 320 * 68 + 320 * 188
+    private val density = minOf(metrics.density, sqrt((budget - backgrounds) / (88 * 88 + 52 * 52)))
+        .coerceIn(1f, 4f)
+    val artwork = (88 * density).toInt().coerceAtLeast(192)
+    val play = (52 * density).toInt().coerceAtLeast(96)
+    val scale = minOf(density, sqrt((budget - artwork * artwork - play * play) / backgrounds)).coerceAtLeast(1f)
+}
+
 internal class WidgetMaterial(context: Context, val appearance: WidgetAppearance, cover: Bitmap?) {
+    private val pixels = WidgetPixels(context.resources.displayMetrics)
     val colors = widgetColors(context, appearance.style, cover, appearance.darkInk)
     private val style = appearance.style
     private val strength = appearance.opacity.coerceIn(0, 100) / 100f
@@ -75,8 +90,9 @@ internal class WidgetMaterial(context: Context, val appearance: WidgetAppearance
             WidgetSize.Standard -> 320 to 68
             WidgetSize.Large -> 320 to 188
         }
-        val image = createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val image = createBitmap((w * pixels.scale).toInt(), (h * pixels.scale).toInt(), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(image)
+        canvas.scale(image.width.toFloat() / w, image.height.toFloat() / h)
         val rect = RectF(1f, 1f, w - 1f, h - 1f)
         val radius = if (size != WidgetSize.Large) h / 2f else if (style == WidgetStyle.Expressive) 38f else 26f
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -116,8 +132,9 @@ internal class WidgetMaterial(context: Context, val appearance: WidgetAppearance
     }
 
     fun playButton(context: Context, pause: Boolean): Bitmap {
-        val bitmap = createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(pixels.play, pixels.play, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
+        canvas.scale(pixels.play / 96f, pixels.play / 96f)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         when {
             style == WidgetStyle.Expressive -> {
@@ -142,6 +159,10 @@ internal class WidgetMaterial(context: Context, val appearance: WidgetAppearance
                 paint.color = Color.WHITE.alphaAt(.84f)
                 canvas.drawCircle(48f, 48f, 44f, paint)
             }
+            style == WidgetStyle.Vinyl -> {
+                paint.color = colors.accent
+                canvas.drawCircle(48f, 48f, 44f, paint)
+            }
             style == WidgetStyle.Artwork -> {
                 paint.color = colors.accent
                 canvas.drawRoundRect(RectF(4f, 4f, 92f, 92f), 30f, 30f, paint)
@@ -157,7 +178,7 @@ internal class WidgetMaterial(context: Context, val appearance: WidgetAppearance
     }
 
     private fun roundedArtwork(cover: Bitmap): Bitmap {
-        val side = minOf(192, cover.width, cover.height)
+        val side = minOf(pixels.artwork, cover.width, cover.height)
         val result = createBitmap(side, side, Bitmap.Config.ARGB_8888)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val src = minOf(cover.width, cover.height)
@@ -167,8 +188,24 @@ internal class WidgetMaterial(context: Context, val appearance: WidgetAppearance
                 postScale(side.toFloat() / src, side.toFloat() / src)
             })
         }
-        val radius = side * if (style == WidgetStyle.Expressive) .34f else .21f
-        Canvas(result).drawRoundRect(0f, 0f, side.toFloat(), side.toFloat(), radius, radius, paint)
+        val canvas = Canvas(result)
+        if (style == WidgetStyle.Vinyl) {
+            val center = side * .5f
+            val rim = Paint(Paint.ANTI_ALIAS_FLAG)
+            rim.shader = SweepGradient(center, center, intArrayOf(0xff17171a.toInt(), 0xff62626b.toInt(),
+                0xff161617.toInt(), 0xff121213.toInt(), 0xff515157.toInt(), 0xff17171a.toInt()), null)
+            canvas.drawCircle(center, center, center, rim)
+            rim.shader = null
+            rim.style = Paint.Style.STROKE
+            rim.strokeWidth = (side * .006f).coerceAtLeast(1f)
+            rim.color = Color.BLACK.alphaAt(.44f)
+            for (i in 0..4) canvas.drawCircle(center, center, side * (.486f - i * .021f), rim)
+            canvas.scale(.77f, .77f, center, center)
+            canvas.drawCircle(center, center, center, paint)
+        } else {
+            val radius = side * if (style == WidgetStyle.Expressive) .34f else .21f
+            canvas.drawRoundRect(0f, 0f, side.toFloat(), side.toFloat(), radius, radius, paint)
+        }
         return result
     }
 }

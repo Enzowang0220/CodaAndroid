@@ -168,8 +168,11 @@ internal class PluginRequestTrace(
     }
 
     private fun path(target: InetSocketAddress, viaProxy: Boolean, vpn: Boolean) = when {
-        target.address?.let(SourceAddresses::synthetic) == true ->
-            if (viaProxy) TransportPath.FakeProxy else TransportPath.FakeVpn
+        target.address?.let(SourceAddresses::synthetic) == true -> when {
+            viaProxy -> TransportPath.FakeProxy
+            vpn -> TransportPath.FakeVpn
+            else -> TransportPath.FakeGateway
+        }
         vpn -> if (viaProxy) TransportPath.VpnProxy else TransportPath.Vpn
         viaProxy -> TransportPath.Proxy
         else -> TransportPath.Direct

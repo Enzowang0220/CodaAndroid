@@ -70,6 +70,58 @@ class DownloadedLibraryTest {
         assertEquals(listOf(b, a), DownloadSort.Recent.tracks(original, ""))
     }
 
+    @Test fun sortingOnceThenFilteringPreservesTiesEmptyHitsAndInterruptedSearch() {
+        val rows = List(400) { i ->
+            val source = if (i % 3 == 0) single else duet
+            record(source.copy(id = "track-$i", aliases = listOf("ＡＢＣ $i")), bytes = (i % 5).toLong(), downloadedAt = (i % 7).toLong())
+        }
+        for (sort in DownloadSort.entries) {
+            val ordered = sort.tracks(rows)
+            val index = DownloadSearchIndex(ordered)
+            var checks = 0
+            assertThrows(java.util.concurrent.CancellationException::class.java) {
+                index.filter("周杰伦") { if (++checks == 3) throw java.util.concurrent.CancellationException() }
+            }
+            assertSame(ordered, index.filter(" "))
+            assertSame(ordered, index.filter("abc"))
+            for (query in listOf("嘉宾", "晴天 2", "同一首歌 abc 102", "不存在", "晴天", "abc")) {
+                assertEquals(sort.tracks(rows, query), index.filter(query))
+            }
+        }
+    }
+
+    @Test fun pluginNamesAllowDashesAndCachedLookupsNeverGrantAnotherScope() {
+        val name = "sample-music.v2"
+        val scope = "plugin-$name-" + "a".repeat(64)
+        val other = "plugin-$name-" + "b".repeat(64)
+        val provider = MusicProvider.of(name)
+        assertEquals(provider, OfflineScope.scopedProvider(scope))
+        assertEquals(provider, OfflineScope.scopedProvider(other))
+        assertNull(OfflineScope.scopedProvider(scope.dropLast(1)))
+        assertNull(OfflineScope.scopedProvider(scope + "c"))
+        assertNull(OfflineScope.scopedProvider(scope.replace(name, "broken/name")))
+        assertNull(OfflineScope.scopedProvider(scope.dropLast(1) + "g"))
+        val a = record(single.copy(title = "lower case"), scope)
+        val b = record(duet.copy(title = "Mixed\t  CASE"), other)
+        val library = DownloadedLibrary(listOf(a, b), emptyList())
+        assertEquals(2, library.count(DownloadCategory.Albums))
+        val index = DownloadSearchIndex(library.songs)
+        assertEquals(listOf(a), index.filter("   LOWER   case\t$name "))
+        assertEquals(listOf(a, b), index.filter("Ｃａｓｅ"))
+        assertEquals(listOf(b), index.filter("mixed\ncase"))
+    }
+
+    @Test fun repeatedArtistCreditsRemainUniquePerSongAndAccount() {
+        val repeated = duet.copy(artists = duet.artists + artist + artist.copy(name = "别名"))
+        val rows = listOf(record(repeated), record(repeated), record(single), record(repeated, scope = "77"))
+        val library = DownloadedLibrary(rows, emptyList())
+        assertEquals(3, library.songs.size)
+        val groups = library.groups(DownloadCategory.Artists).filter { it.title == artist.name }
+        assertEquals(2, groups.size)
+        assertEquals(listOf(duet.id, single.id), groups.single { it.records.first().scope == "42" }.records.map { it.trackId })
+        assertEquals(1, groups.single { it.records.first().scope == "77" }.records.size)
+    }
+
     @Test fun releasingASelectionPreservesSharedFilesAndTheOtherAccountAfterReload() = inDirectory { root ->
         val store = OfflineStore(root)
         val primary = put(store, "42", single, setOf(playlist, "other"))

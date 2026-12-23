@@ -436,6 +436,8 @@ class CoverFlowTest {
         }
         val items = CoverFlowItemBuilders.songs(tracks)
         val window = CoverFlowArtworkSpec.prioritizedWindow(items, centerIndex = 5, behind = 2, ahead = 2)
+        val hidden = CoverFlowArtworkSpec.prioritizedWindow(items, centerIndex = 5, behind = 2, ahead = 2, visible = 4..5)
+        assertEquals(listOf("https://art/7.jpg", "https://art/3.jpg"), hidden)
         // center=5, right=6 (duplicate of 5 -> skipped), left=4, right=7, left=3
         assertEquals(
             listOf("https://art/5.jpg", "https://art/4.jpg", "https://art/7.jpg", "https://art/3.jpg"),
@@ -500,6 +502,23 @@ class CoverFlowTest {
     }
 
     @Test
+    fun prefetchQueue_immediateCompletionCanCancelAnEntireWindow() = kotlinx.coroutines.runBlocking {
+        val scope = kotlinx.coroutines.CoroutineScope(coroutineContext + kotlinx.coroutines.Dispatchers.Unconfined)
+        val started = mutableListOf<String>()
+        val queue = CoverFlowPrefetchQueue(scope, maxConcurrency = 1, isCached = { false }) {
+            started += it.cacheKey
+            kotlinx.coroutines.awaitCancellation()
+        }
+        val batch = List(8) { CoverFlowArtworkTarget("art$it", "k$it") }
+        queue.updateWindow(batch)
+        queue.updateWindow(batch.takeLast(2))
+        assertEquals(2, queue.activeCount)
+        queue.cancelAll()
+        assertEquals(0, queue.activeCount)
+        assertEquals(listOf("k0", "k6"), started)
+    }
+
+    @Test
     fun focusStore_roundTripsAcrossSaver() {
         val original = CoverFlowFocusStore()
         original.focusedAlbumId = "Netease:album:42:"
@@ -531,9 +550,8 @@ class CoverFlowTest {
 
     @Test
     fun underlyingPageTransition_isSuppressedWheneverCoverFlowOwnsTransition() {
-        assertFalse(shouldSuppressUnderlyingPageTransition(sidebar = false, reducedMotion = false, coverFlowOwnsTransition = false))
-        assertTrue(shouldSuppressUnderlyingPageTransition(sidebar = false, reducedMotion = false, coverFlowOwnsTransition = true))
-        assertTrue(shouldSuppressUnderlyingPageTransition(sidebar = true, reducedMotion = false, coverFlowOwnsTransition = false))
-        assertTrue(shouldSuppressUnderlyingPageTransition(sidebar = false, reducedMotion = true, coverFlowOwnsTransition = false))
+        assertFalse(shouldSuppressUnderlyingPageTransition(reducedMotion = false, coverFlowOwnsTransition = false))
+        assertTrue(shouldSuppressUnderlyingPageTransition(reducedMotion = false, coverFlowOwnsTransition = true))
+        assertTrue(shouldSuppressUnderlyingPageTransition(reducedMotion = true, coverFlowOwnsTransition = false))
     }
 }

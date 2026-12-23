@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package org.feoearth.coda
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.heightIn
@@ -11,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -44,17 +50,24 @@ internal fun CenteredActionToolbar(
         modifier = modifier.heightIn(min = minHeight),
         content = {
             Box(contentAlignment = Alignment.CenterStart, content = start)
-            Text(
-                text = title,
-                modifier = Modifier.fillMaxWidth().semantics { heading() },
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = fontSize,
-                lineHeight = lineHeight,
-                fontWeight = fontWeight,
-                textAlign = TextAlign.Center,
-                maxLines = maxLines,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val motion = !LocalReducedMotion.current
+            val label: @Composable (String) -> Unit = { text ->
+                Text(
+                    text = text,
+                    modifier = Modifier.fillMaxWidth().then(if (text == title) Modifier.semantics { heading() }
+                        else Modifier.clearAndSetSemantics {}),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = fontSize,
+                    lineHeight = lineHeight,
+                    fontWeight = fontWeight,
+                    textAlign = TextAlign.Center,
+                    maxLines = maxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!motion) label(title) else AnimatedContent(title, contentAlignment = Alignment.Center, transitionSpec = {
+                (fadeIn(tween(180, 30, CodaEaseOut)) togetherWith fadeOut(tween(115))).using(null)
+            }, label = "Toolbar title") { label(it) }
             Box(contentAlignment = Alignment.CenterEnd, content = end)
         },
     ) { measurables, constraints ->

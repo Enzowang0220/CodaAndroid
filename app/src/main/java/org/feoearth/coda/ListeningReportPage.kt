@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package org.feoearth.coda
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -64,17 +68,18 @@ internal fun ListeningReportPage(model: CodaModel, bottom: Dp, back: () -> Unit)
     var device by rememberSaveable { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     val range = remember(period, offset, revision, active, retry) { period.range(offset) }
-    var result by remember(range, device) { mutableStateOf<Result<ListeningReport>?>(null) }
-    LaunchedEffect(range, device, revision, active, retry) {
-        if (active) {
-            result = runRequest { journal.read(range, device = device) }
-            result?.getOrNull()?.let { device = it.device }
-        }
-    }
-    val report = result?.getOrNull()
-    val artwork = rememberReportArtwork(report?.songs?.firstOrNull()?.item?.artwork)
-    var share by remember { mutableStateOf<ReportShare?>(null) }
-    val presentShare: () -> Unit = { if (report != null && !report.isEmpty) share = ReportShare(report, artwork) }
+    val generation = journal.generation
+    val display = rememberListeningReport(range, device, revision, generation, active, retry,
+        onDevice = { device = it }) { journal.read(range, device = device) }
+    val report = display.report
+    val coverUrl = report?.songs?.firstOrNull()?.item?.artwork
+    val artwork = rememberReportArtwork(coverUrl)
+    var share by remember(generation) { mutableStateOf<ReportShare?>(null) }
+    val presentShare: (() -> Unit)? = if (display.current && report != null && !report.isEmpty) {
+        { share = ReportShare(report, artwork.forSharing(coverUrl)) }
+    } else null
+    val toast = rememberCodaToast()
+    val clearFailed = stringResource(R.string.lr_clear_failed)
     var confirm by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     if (visible && confirm) LiquidGlassAlertDialog({ confirm = false }, stringResource(R.string.lr_clear_title),
@@ -83,7 +88,7 @@ internal fun ListeningReportPage(model: CodaModel, bottom: Dp, back: () -> Unit)
             LiquidDialogAction(stringResource(R.string.lr_clear), LiquidDialogActionRole.Destructive) {
                 confirm = false
                 scope.launch {
-                    runRequest { journal.clear() }.onSuccess { offset = 0; device = null }.onFailure { result = Result.failure(it) }
+                    runRequest { journal.clear() }.onSuccess { offset = 0; device = null }.onFailure { toast(clearFailed) }
                 }
             }))
     if (visible) share?.let { ListeningReportShareCard(it.report, it.report.range.label, it.artwork) { share = null } }
@@ -92,15 +97,15 @@ internal fun ListeningReportPage(model: CodaModel, bottom: Dp, back: () -> Unit)
         LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = bottom + 20.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             item("period") {
-                ReportHeader(range, offset, report, visible, presentShare, { confirm = true },
+                ReportHeader(range, offset, display, visible, presentShare, { retry++ }, { confirm = true },
                     { period = it; offset = 0 }, { offset = it }, { device = it })
             }
-            if (report?.writeFailed == true) item { MutedText(stringResource(R.string.lr_storage)) }
-            if (report == null) item {
+            if (report?.writeFailed == true) item("storage") { MutedText(stringResource(R.string.lr_storage)) }
+            if (report == null) item("loading") {
                 Box(Modifier.fillMaxWidth().heightIn(min = 320.dp), contentAlignment = Alignment.Center) {
-                    FeedStatus(result == null, result?.isFailure == true, "") { retry++ }
+                    FeedStatus(display.showProgress, display.failed, "") { retry++ }
                 }
-            } else if (report.isEmpty) item {
+            } else if (report.isEmpty) item("empty") {
                 Column(Modifier.fillMaxWidth().heightIn(min = 320.dp), verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(PlayerIcons.PlayRanking, null, Modifier.size(42.dp))
@@ -125,8 +130,10 @@ internal fun ListeningReportPage(model: CodaModel, bottom: Dp, back: () -> Unit)
 }
 
 @Composable
-private fun ReportHeader(range: ReportRange, offset: Int, report: ListeningReport?, visible: Boolean,
-    share: () -> Unit, clear: () -> Unit, select: (ReportPeriod) -> Unit, step: (Int) -> Unit, choose: (String?) -> Unit) {
+private fun ReportHeader(range: ReportRange, offset: Int, display: ReportPresentation, visible: Boolean,
+    share: (() -> Unit)?, retry: () -> Unit, clear: () -> Unit, select: (ReportPeriod) -> Unit,
+    step: (Int) -> Unit, choose: (String?) -> Unit) {
+    val report = display.report
     val menu = rememberCodaMenuState()
     val more = stringResource(R.string.lr_more)
     Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -140,10 +147,18 @@ private fun ReportHeader(range: ReportRange, offset: Int, report: ListeningRepor
                     report?.includesOtherDevices == true -> stringResource(R.string.lr_devices, report.peers.size + 1)
                     else -> stringResource(R.string.lr_device)
                 }
-                Text(subtitle, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp)
+                val canRetry = display.failed && display.current
+                Text(if (canRetry) stringResource(R.string.nav_failed_retry) else subtitle,
+                    if (canRetry) Modifier.clickable(role = Role.Button, onClick = retry) else Modifier,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    color = if (canRetry) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 15.sp)
             }
-            ReportGlassButton(PlayerIcons.Share, stringResource(R.string.lr_share), report?.isEmpty == false, share)
+            if (display.showProgress && report != null) {
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp)
+                }
+            } else ReportGlassButton(PlayerIcons.Share, stringResource(R.string.lr_share), share != null) { share?.invoke() }
             Box {
                 ReportGlassButton(PlayerIcons.More, more, true) { menu.open() }
                 CodaMenu(menu, more, anchorVisible = visible) {
@@ -183,7 +198,7 @@ private fun ReportHeader(range: ReportRange, offset: Int, report: ListeningRepor
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PeriodStep(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.lr_previous),
-                        report?.earlier == true) { step(offset + 1) }
+                        display.current && report?.earlier == true) { step(offset + 1) }
                     Crossfade(range.label, Modifier.weight(1f, fill = false),
                         animationSpec = CodaMotion.fade(), label = "Report period") {
                         Text(it, Modifier.widthIn(min = 120.dp), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
@@ -217,12 +232,17 @@ private fun PeriodStep(icon: ImageVector, label: String, enabled: Boolean, click
 }
 
 @Composable
-private fun ReportHero(report: ListeningReport, artwork: ReportArtwork, share: () -> Unit) {
+private fun ReportHero(report: ListeningReport, artwork: ReportArtwork, share: (() -> Unit)?) {
     val shape = RoundedCornerShape(28.dp)
     val white = Color.White
     val shadow = artwork.palette.primary.copy(alpha = .35f)
     Box(Modifier.fillMaxWidth().shadow(18.dp, shape, spotColor = shadow, ambientColor = shadow).clip(shape)) {
-        Crossfade(artwork, Modifier.matchParentSize(), animationSpec = CodaMotion.fade(), label = "Report cover") {
+        // Fade in over an opaque previous cover. Two simultaneous alpha fades would
+        // expose the page underneath and briefly wash out the white labels.
+        val fade = CodaMotion.fade<Float>()
+        AnimatedContent(artwork, Modifier.matchParentSize(), transitionSpec = {
+            (fadeIn(fade) togetherWith ExitTransition.KeepUntilTransitionsFinished).using(null)
+        }, label = "Report cover") {
             Canvas(Modifier.fillMaxSize()) {
                 drawContext.canvas.nativeCanvas.drawReportGradient(size.width, size.height, it.palette, it.cover)
             }
@@ -264,7 +284,7 @@ private fun ReportHero(report: ListeningReport, artwork: ReportArtwork, share: (
                         fontWeight = FontWeight.SemiBold, color = white.copy(.9f))
                 }
                 Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(CircleShape).background(white)
-                    .clickable(role = Role.Button, onClick = share), verticalAlignment = Alignment.CenterVertically,
+                    .clickable(enabled = share != null, role = Role.Button) { share?.invoke() }, verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                     Icon(PlayerIcons.Share, null, Modifier.size(18.dp), tint = artwork.palette.secondary)
                     Text(stringResource(R.string.lr_generate), color = artwork.palette.secondary, fontSize = 15.sp,
@@ -287,10 +307,8 @@ private fun RowScope.ReportStat(count: Int, title: String) {
 @Composable
 private fun ReportNumber(number: Long, modifier: Modifier, large: Boolean = false) {
     val reduced = LocalReducedMotion.current
-    var entered by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) { entered = true }
     val value = if (reduced || number > Int.MAX_VALUE) number.toString() else {
-        val animated by animateIntAsState(if (entered) number.toInt() else 0, tween(360), label = "Listening count")
+        val animated by animateIntAsState(number.toInt(), tween(260), label = "Listening count")
         animated.toString()
     }
     BasicText(value, modifier, maxLines = 1,

@@ -9,16 +9,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,10 +30,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -68,14 +62,6 @@ private data class HomeLayout(val inset: Dp, val width: Dp, val wide: Boolean) {
         val peek = if (!wide && hasMoreColumns) 20.dp else 0.dp
         return minOf(HomeSongColumnWidth, available - peek).coerceAtLeast(1.dp)
     }
-}
-
-@Composable
-internal fun Modifier.homeCardClick(open: () -> Unit): Modifier {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed = interaction.collectIsPressedAsState()
-    return graphicsLayer { alpha = if (pressed.value) .8f else 1f }
-        .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = open)
 }
 
 @Composable

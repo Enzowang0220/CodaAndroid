@@ -6,7 +6,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.Locale
-import java.util.UUID
 import kotlin.math.roundToLong
 
 data class PlaybackOffer(
@@ -184,6 +183,18 @@ internal object HandoffCodec {
 
     fun trackRecord(track: Track): JSONObject = HandoffTracks.encode(track)
 
-    fun uuid(value: String): Boolean = value.length == 36 &&
-        runCatching { UUID.fromString(value).toString().equals(value, true) }.getOrDefault(false)
+    // Every queue occurrence is validated when it arrives and on restore.
+    // Check the canonical 8-4-4-4-12 form without allocating a UUID and formatting it back.
+    private val hexDigit = BooleanArray(128) { it.toChar() in "0123456789abcdefABCDEF" }
+
+    fun uuid(value: String): Boolean {
+        if (value.length != 36) return false
+        for (i in value.indices) {
+            val c = value[i]
+            if (i == 8 || i == 13 || i == 18 || i == 23) {
+                if (c != '-') return false
+            } else if (c.code >= hexDigit.size || !hexDigit[c.code]) return false
+        }
+        return true
+    }
 }

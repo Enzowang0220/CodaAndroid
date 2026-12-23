@@ -1,4 +1,5 @@
 <resources>
+    <string name="lr_clear_failed">Could not clear listening history. Please try again.</string>
     <string name="lr_clear_title">Clear all listening history?</string>
     <string name="lr_clear_detail">This permanently clears listening history on this device, including imported copies. History from other devices may return on the next sync. Recently Played stays unchanged.</string>
     <string name="lr_clear">Clear</string>

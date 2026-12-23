@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -43,6 +45,20 @@ internal fun currentCoverFlowHorizontalInsets(): CoverFlowHorizontalInsets {
     )
 }
 
+/** The live row, flip and exit snapshot must use identical safe-area geometry. */
+@Composable
+internal fun rememberCoverFlowGeometry(width: Dp, height: Dp, bottom: Dp): CoverFlowGeometry {
+    val density = LocalDensity.current
+    val horizontal = currentCoverFlowHorizontalInsets()
+    val wide = LocalWideBrowse.current
+    return remember(width, height, bottom, density, horizontal, wide) {
+        with(density) {
+            CoverFlowGeometry.forViewport(width.toPx(), height.toPx(), bottom.toPx(), this.density,
+                horizontal.leftPx, horizontal.rightPx, wide)
+        }
+    }
+}
+
 /**
  * Exact Cover Flow 3D layout geometry from Coda 0.1.5 (`CoverFlowView.swift`).
  *
@@ -57,10 +73,11 @@ internal data class CoverFlowGeometry(
     val density: Float = 1f,
     val leftInsetPx: Float = 0f,
     val rightInsetPx: Float = 0f,
+    val wide: Boolean = false,
 ) {
     val contentWidthPx: Float = max(0f, widthPx - leftInsetPx - rightInsetPx)
     val side: Float = min(
-        contentWidthPx,
+        if (wide) min(contentWidthPx, 400f * density) else contentWidthPx,
         max(60f * density, min(heightPx * 0.66f, contentWidthPx * 0.46f)),
     )
     val centerX: Float = leftInsetPx + contentWidthPx / 2f
@@ -145,12 +162,14 @@ internal data class CoverFlowGeometry(
             density: Float = 1f,
             leftInsetPx: Float = 0f,
             rightInsetPx: Float = 0f,
+            wide: Boolean = false,
         ) = CoverFlowGeometry(
             widthPx = widthPx,
             heightPx = max(1f, heightPx - bottomInsetPx),
             density = density,
             leftInsetPx = leftInsetPx,
             rightInsetPx = rightInsetPx,
+            wide = wide,
         )
     }
 }

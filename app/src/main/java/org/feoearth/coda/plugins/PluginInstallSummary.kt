@@ -27,6 +27,7 @@ internal fun InstallSummary(selected: List<PluginDecision>) {
     }
     val notes = buildList {
         if (proposed.isNotEmpty()) add(R.string.install_trust)
+        if (R.string.network_lyrics in permissions) add(R.string.network_lyrics_note)
         if (proposed.any { it.grants.dynamicMedia }) add(R.string.install_media_note)
         if (proposed.any { choice -> choice.grants.addresses.values.any {
                 it.cleartext == true || it.audio == true && !it.target.isHttps

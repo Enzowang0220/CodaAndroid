@@ -33,6 +33,31 @@ class CatalogMetadataSafetyTest {
     }
 
     @Test
+    fun singleFieldReadersPreserveDisplayRulesAndMixedArtistRows() {
+        val aliases = JSONArray().apply { repeat(35) { put("别名$it") } }
+        val json = JSONObject().put("id", "sample:123").put("title", "  Song  ")
+            .put("artist", false).put("album", "[1, 2]").put("mediaMid", 17L)
+            .put("artistLinks", JSONArray()
+                .put("bad row").put(JSONObject.NULL)
+                .put(JSONObject().put("name", JSONObject().put("x", "bad")))
+                .put(JSONObject().put("name", "bad\u0000text"))
+                .put(JSONObject().put("name", "   艺人  ").put("id", 42).put("aliases", aliases))
+                .put(JSONObject().put("name", "Guest").put("mid", 256).put("aliases", JSONArray())))
+        assertEquals("false", json.string("artist"))
+        assertNull(json.text("artist"))
+        assertNull(json.displayText("album"))
+        assertEquals("Song", json.displayText("artist", "album", "title"))
+        val restored = Track.fromJson(json)
+        assertEquals("Song", restored.title)
+        assertEquals("", restored.artist)
+        assertEquals("", restored.album)
+        assertEquals("17", restored.mediaMid)
+        assertEquals(listOf(TrackArtist("艺人", 42, aliases = List(30) { "别名$it" }),
+            TrackArtist("Guest", mid = "256")), restored.artists)
+        assertEquals(restored, Track.fromJson(JSONObject(restored.toJson().toString())))
+    }
+
+    @Test
     fun searchSuggestionsCommentsAndAccountNamesNeverPromoteContainersToDisplayText() {
         val selected = SearchKeywords.select(listOf(
             SearchKeyword(" {\"creator\":{\"id\":123}} "), SearchKeyword("安全文字"), SearchKeyword("bad\u0000text"),

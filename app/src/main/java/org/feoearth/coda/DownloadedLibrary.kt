@@ -46,10 +46,9 @@ internal data class DownloadLibraryCollection(
 ) {
     val bytes: Long = records.sumOf { it.meta.bytes }
     val coverTracks: List<Track> = buildList(4) {
-        val seen = HashSet<String>(8)
         for (record in records) {
             val art = record.track.artwork
-            if (!art.isNullOrBlank() && seen.add(art)) {
+            if (!art.isNullOrBlank() && none { it.artwork == art }) {
                 add(record.track)
                 if (size == 4) break
             }
@@ -60,32 +59,27 @@ internal data class DownloadLibraryCollection(
 /** A projection of the current account's completed records. Only saved collections own audio. */
 internal class DownloadedLibrary(records: List<OfflineAudioRecord>, collections: List<DownloadCollectionRecord>) {
     val songs: List<OfflineAudioRecord> = run {
-        val seen = HashSet<Pair<String, String>>(records.size * 2)
+        val seen = HashMap<String, HashSet<String>>()
         val out = ArrayList<OfflineAudioRecord>(records.size)
         for (record in records) {
-            if (record.state == OfflineAudioState.Complete && seen.add(record.downloadKey)) {
+            if (record.state == OfflineAudioState.Complete && seen.getOrPut(record.scope) { HashSet() }.add(record.trackId)) {
                 out.add(record)
             }
         }
         out
     }
     val bytes: Long = songs.sumOf { it.meta.bytes }
-    private val byOwner: Map<String, List<OfflineAudioRecord>> = run {
-        val map = HashMap<String, MutableList<OfflineAudioRecord>>()
+
+    private fun savedGroups(collections: List<DownloadCollectionRecord>): Map<CatalogKind, List<DownloadLibraryCollection>> {
+        if (collections.isEmpty()) return emptyMap()
+        val byOwner = HashMap<String, MutableList<OfflineAudioRecord>>()
         for (record in songs) {
             for (owner in record.collections) {
                 if (owner != OfflineStore.MANUAL_OWNER) {
-                    map.getOrPut(owner) { ArrayList() }.add(record)
+                    byOwner.getOrPut(owner) { ArrayList() }.add(record)
                 }
             }
         }
-        map
-    }
-    private val parsedArtists by lazy {
-        Array(songs.size) { idx -> LyricMatching.artists(songs[idx].track) }
-    }
-
-    private val saved: Map<CatalogKind, List<DownloadLibraryCollection>> by lazy {
         val seenKeys = HashSet<String>()
         val grouped = HashMap<CatalogKind, MutableList<DownloadLibraryCollection>>()
         for (collection in collections.sortedByDescending { it.scope != null }) {
@@ -95,41 +89,40 @@ internal class DownloadedLibrary(records: List<OfflineAudioRecord>, collections:
             for ((scope, retained) in filtered.groupBy(OfflineAudioRecord::scope)) {
                 val colKey = key("saved", scope, collection.id)
                 if (!seenKeys.add(colKey)) continue
-                val byId = retained.associateBy(OfflineAudioRecord::trackId)
+                // Remaining entries keep their download order, including tracks
+                // missing from a legacy collection's explicit order.
+                val byId = retained.associateByTo(LinkedHashMap(retained.size * 2), OfflineAudioRecord::trackId)
                 val ordered = ArrayList<OfflineAudioRecord>(retained.size)
-                val seen = HashSet<Pair<String, String>>(retained.size * 2)
-                for (tid in collection.trackIds) {
-                    val rec = byId[tid]
-                    if (rec != null && seen.add(rec.downloadKey)) ordered.add(rec)
-                }
-                for (rec in retained) {
-                    if (seen.add(rec.downloadKey)) ordered.add(rec)
-                }
+                for (tid in collection.trackIds) byId.remove(tid)?.let(ordered::add)
+                ordered.addAll(byId.values)
                 grouped.getOrPut(collection.kind) { ArrayList() }.add(
                     DownloadLibraryCollection(colKey, collection.title, collection.provider.label, ordered, collection.id)
                 )
             }
         }
-        grouped
+        return grouped
     }
 
-    private val albums by lazy { albumGroups() }
-    private val artists by lazy { artistGroups() }
-    private val platforms by lazy {
-        songs.groupBy { it.downloadPlatform }.map { (platform, list) ->
-            DownloadLibraryCollection(key("platform", platform.name), platform.label, null, list)
-        }
-    }
-
+    // Only the final sorted groups survive indexing. Ownership tables, parsed
+    // credits and intermediate orderings can be released once the snapshot is built.
     private val groupsByCategory by lazy {
+        val saved = savedGroups(collections)
+        val artistLists = Array(songs.size) { idx -> LyricMatching.artists(songs[idx].track) }
         DownloadCategory.entries.associateWith { category ->
             val automatic = when (category) {
-                DownloadCategory.Albums -> albums
-                DownloadCategory.Artists -> artists
-                DownloadCategory.Platforms -> platforms
+                DownloadCategory.Albums -> albumGroups(artistLists)
+                DownloadCategory.Artists -> artistGroups(artistLists)
+                DownloadCategory.Platforms -> songs.groupBy { it.downloadPlatform }.map { (platform, list) ->
+                    DownloadLibraryCollection(key("platform", platform.name), platform.label, null, list)
+                }
                 else -> emptyList()
             }
-            sortCollections(saved[category.kind].orEmpty()) + sortCollections(automatic)
+            val owned = sortCollections(saved[category.kind].orEmpty())
+            when {
+                automatic.isEmpty() -> owned
+                owned.isEmpty() -> sortCollections(automatic)
+                else -> owned + sortCollections(automatic)
+            }
         }
     }
 
@@ -151,100 +144,87 @@ internal class DownloadedLibrary(records: List<OfflineAudioRecord>, collections:
         return List(keyed.size) { keyed[it].item }
     }
 
-    private fun albumGroups(): List<DownloadLibraryCollection> {
-        val artistLists = parsedArtists
+    private fun albumGroups(artistLists: Array<List<TrackArtist>>): List<DownloadLibraryCollection> {
         fun primaryArtist(idx: Int): String = artistLists[idx].firstOrNull()?.name ?: songs[idx].track.artist
-        val nameKeys = Array(songs.size) { idx ->
-            val rec = songs[idx]
-            key(rec.scope, rec.track.album.libraryText(), primaryArtist(idx).libraryText())
-        }
+        fun nameKey(idx: Int) = key(songs[idx].scope, songs[idx].track.album.libraryText(), primaryArtist(idx).libraryText())
         val remotes = Array(songs.size) { idx ->
             val t = songs[idx].track
             t.albumMid?.trim()?.takeIf { it.isNotEmpty() && it != "0" }?.let { "mid:$it" }
                 ?: t.albumId?.takeIf { it > 0 }?.let { "id:$it" }
         }
-        val knownMap = HashMap<String, String?>()
-        for (idx in songs.indices) {
-            val r = remotes[idx] ?: continue
-            val nk = nameKeys[idx]
-            if (!knownMap.containsKey(nk)) knownMap[nk] = r
-            else if (knownMap[nk] != r) knownMap[nk] = null
+        val known = HashMap<String, String?>()
+        if (remotes.any { it == null }) {
+            for (idx in songs.indices) {
+                val remote = remotes[idx] ?: continue
+                known.recordUnique(nameKey(idx), remote)
+            }
         }
-        val grouped = LinkedHashMap<String, MutableList<Int>>()
+        class Album {
+            val records = ArrayList<OfflineAudioRecord>()
+            var title: String? = null
+            var artist: String? = null
+            var multipleArtists = false
+        }
+        val grouped = LinkedHashMap<String, Album>()
         for (idx in songs.indices) {
             val rec = songs[idx]
-            val nk = nameKeys[idx]
-            val id = remotes[idx] ?: knownMap[nk]
-            val gk = key("album", rec.scope, id ?: if (rec.track.album.isBlank()) "unknown" else nk)
-            grouped.getOrPut(gk) { ArrayList() }.add(idx)
+            val id = remotes[idx] ?: nameKey(idx).let { known[it] ?: if (rec.track.album.isBlank()) "unknown" else it }
+            val group = grouped.getOrPut(key("album", rec.scope, id)) { Album() }
+            group.records.add(rec)
+            if (group.title == null) group.title = rec.track.album.trim().takeIf(String::isNotEmpty)
+            if (!group.multipleArtists) {
+                val artist = primaryArtist(idx)
+                if (artist.isNotBlank()) {
+                    if (group.artist == null) group.artist = artist
+                    else if (group.artist != artist) group.multipleArtists = true
+                }
+            }
         }
-        return grouped.map { (gk, indices) ->
-            val first = songs[indices[0]]
-            var title = "未知专辑"
-            for (idx in indices) {
-                val trimmed = songs[idx].track.album.trim()
-                if (trimmed.isNotEmpty()) {
-                    title = trimmed
-                    break
-                }
-            }
-            var singleArtist: String? = null
-            var artistCount = 0
-            for (idx in indices) {
-                val a = primaryArtist(idx)
-                if (a.isNotBlank()) {
-                    if (artistCount == 0) {
-                        singleArtist = a
-                        artistCount = 1
-                    } else if (singleArtist != a) {
-                        singleArtist = null
-                        artistCount = 2
-                        break
-                    }
-                }
-            }
-            val subtitle = if (singleArtist != null) "$singleArtist · ${first.downloadPlatform.label}" else first.downloadPlatform.label
-            DownloadLibraryCollection(gk, title, subtitle, indices.map(songs::get))
+        return grouped.map { (id, album) ->
+            val platform = album.records.first().downloadPlatform.label
+            val artist = album.artist
+            val subtitle = if (artist != null && !album.multipleArtists) "$artist · $platform" else platform
+            DownloadLibraryCollection(id, album.title ?: "未知专辑", subtitle, album.records)
         }
     }
 
-    private fun artistGroups(): List<DownloadLibraryCollection> {
-        fun remote(artist: TrackArtist) = artist.mid?.trim()?.takeIf { it.isNotEmpty() && it != "0" }?.let { "mid:$it" }
+    private fun artistGroups(artistLists: Array<List<TrackArtist>>): List<DownloadLibraryCollection> {
+        fun TrackArtist.remoteMid() = mid?.trim()?.takeIf { it.isNotEmpty() && it != "0" }
+        fun remote(artist: TrackArtist) = artist.remoteMid()?.let { "mid:$it" }
             ?: artist.id.takeIf { it > 0 }?.let { "id:$it" }
+        fun nameKey(record: OfflineAudioRecord, artist: TrackArtist) = key(record.scope, artist.name.libraryText())
 
-        class Credit(val record: OfflineAudioRecord, val artist: TrackArtist, val nameKey: String, val remoteId: String?)
-        val credits = ArrayList<Credit>(songs.size * 2)
-        val knownMap = HashMap<String, String?>()
-        val artistLists = parsedArtists
+        val known = HashMap<String, String?>()
+        if (artistLists.any { list -> list.isEmpty() || list.any { it.id <= 0 && it.remoteMid() == null } }) {
+            for (idx in songs.indices) {
+                for (artist in artistLists[idx]) {
+                    val id = remote(artist) ?: continue
+                    known.recordUnique(nameKey(songs[idx], artist), id)
+                }
+            }
+        }
+        val grouped = LinkedHashMap<String, Pair<String, MutableList<OfflineAudioRecord>>>()
         for (idx in songs.indices) {
             val record = songs[idx]
-            val list = artistLists[idx].ifEmpty { UnknownArtistList }
-            for (artist in list) {
-                val nk = key(record.scope, artist.name.libraryText())
-                val rem = remote(artist)
-                if (rem != null) {
-                    if (!knownMap.containsKey(nk)) knownMap[nk] = rem
-                    else if (knownMap[nk] != rem) knownMap[nk] = null
-                }
-                credits.add(Credit(record, artist, nk, rem))
+            for (artist in artistLists[idx].ifEmpty { UnknownArtistList }) {
+                val id = remote(artist) ?: nameKey(record, artist).let { known[it] ?: it }
+                val bucket = grouped.getOrPut(key("artist", record.scope, id)) { artist.name to ArrayList() }.second
+                // Songs are already unique per scope and each song's credits are contiguous.
+                if (bucket.lastOrNull() !== record) bucket.add(record)
             }
         }
-        val grouped = LinkedHashMap<String, Pair<Credit, MutableList<OfflineAudioRecord>>>()
-        val seenInGroup = HashMap<String, MutableSet<Pair<String, String>>>()
-        for (credit in credits) {
-            val gk = key("artist", credit.record.scope, credit.remoteId ?: knownMap[credit.nameKey] ?: credit.nameKey)
-            val bucket = grouped.getOrPut(gk) { credit to ArrayList() }
-            if (seenInGroup.getOrPut(gk) { HashSet() }.add(credit.record.downloadKey)) {
-                bucket.second.add(credit.record)
-            }
-        }
-        return grouped.map { (gk, pair) ->
-            val (firstCredit, list) = pair
-            DownloadLibraryCollection(gk, firstCredit.artist.name, firstCredit.record.downloadPlatform.label, list)
+        return grouped.map { (id, pair) ->
+            val (name, records) = pair
+            DownloadLibraryCollection(id, name, records.first().downloadPlatform.label, records)
         }
     }
 
-    private fun key(vararg parts: String): String = buildString {
+    private fun MutableMap<String, String?>.recordUnique(name: String, remote: String) {
+        if (!containsKey(name)) put(name, remote)
+        else if (get(name) != remote) put(name, null)
+    }
+
+    private fun key(vararg parts: String): String = buildString(parts.sumOf { it.length + 4 }) {
         for (p in parts) {
             append(p.length).append(':').append(p)
         }
@@ -258,12 +238,8 @@ internal class DownloadedLibrary(records: List<OfflineAudioRecord>, collections:
 internal enum class DownloadSort(val title: String) {
     Original("原始顺序"), Recent("最近下载"), Title("歌曲名称"), Artist("歌手"), Size("文件大小");
 
-    fun tracks(records: List<OfflineAudioRecord>, query: String): List<OfflineAudioRecord> {
-        val words = query.libraryText().split(spaces).filter(String::isNotBlank)
-        val filtered = if (words.isEmpty()) records else records.filter { record ->
-            val text = recordSearchIndex(record)
-            words.all(text::contains)
-        }
+    fun tracks(records: List<OfflineAudioRecord>, query: String = ""): List<OfflineAudioRecord> {
+        val filtered = if (query.isBlank()) records else DownloadSearchIndex(records).filter(query)
         if (filtered.size <= 1) return filtered
         return when (this) {
             Original -> filtered
@@ -285,30 +261,58 @@ internal enum class DownloadSort(val title: String) {
 }
 
 private val spaces = Regex("\\s+")
-private val libraryTextCache = FastLruCache<String, String>(2048)
-private val searchBlobCache = FastLruCache<Pair<Track, MusicProvider>, String>(2048)
+private val libraryTextCache = FastLruCache<String, String>(2048, clearOnLowMemory = true)
 private val zhCollator = ThreadLocal.withInitial { Collator.getInstance(Locale.SIMPLIFIED_CHINESE) }
-private val collationKeyCache = FastLruCache<String, CollationKey>(4096)
+private val collationKeyCache = FastLruCache<String, CollationKey>(4096, clearOnLowMemory = true)
 
-private fun zhCollationKey(text: String): CollationKey =
-    collationKeyCache.getOrPut(text) { zhCollator.get()!!.getCollationKey(text) }
+private fun zhCollationKey(text: String): CollationKey {
+    if (text.length > 160) return zhCollator.get()!!.getCollationKey(text)
+    return collationKeyCache.getOrPut(text) { zhCollator.get()!!.getCollationKey(text) }
+}
 
-private fun recordSearchIndex(record: OfflineAudioRecord): String {
-    val track = record.track
-    val platform = record.downloadPlatform
-    return searchBlobCache.getOrPut(Pair(track, platform)) {
-        val raw = buildString {
+/** One ordered screen snapshot. Only a search allocates its text index. A single
+ * collector fills it progressively, retaining work across cancelled keystrokes
+ * without pinning Track objects (including plugin payloads) in a global cache. */
+internal class DownloadSearchIndex(private val rows: List<OfflineAudioRecord>) {
+    private var text: Array<String?>? = null
+
+    fun filter(query: String, checkActive: () -> Unit = {}): List<OfflineAudioRecord> {
+        if (query.isBlank()) return rows
+        val words = query.libraryText().split(spaces).filter(String::isNotBlank).toTypedArray()
+        if (words.isEmpty()) return rows
+        val index = text ?: arrayOfNulls<String>(rows.size).also { text = it }
+        // Share the original list when a broad query matches every row.
+        var matches: ArrayList<OfflineAudioRecord>? = null
+        for (i in rows.indices) {
+            if (i and 63 == 0) checkActive()
+            val row = rows[i]
+            val label = index[i] ?: searchText(row).also { index[i] = it }
+            if (words.all(label::contains)) {
+                matches?.add(row)
+            } else if (matches == null) {
+                matches = ArrayList(i)
+                for (j in 0 until i) matches.add(rows[j])
+            }
+        }
+        return matches ?: rows
+    }
+
+    private fun searchText(record: OfflineAudioRecord): String {
+        val track = record.track
+        val raw = buildString(track.title.length + track.artist.length + track.album.length + 32) {
             append(track.title).append(' ')
             append(track.artist).append(' ')
             append(track.album).append(' ')
-            append(platform.label)
+            append(record.downloadPlatform.label)
             for (alias in track.aliases) append(' ').append(alias)
             for (artist in track.artists) {
                 append(' ').append(artist.name)
                 for (alias in artist.aliases) append(' ').append(alias)
             }
         }
-        computeLibraryText(raw)
+        // This screen already owns an index. Do not displace reusable query
+        // and collection keys from the shared cache with one entry per song.
+        return computeLibraryText(raw)
     }
 }
 
@@ -321,14 +325,20 @@ private fun String.libraryText(): String {
 private fun computeLibraryText(input: String): String {
     val len = input.length
     var asciiOrCjk = true
+    var normalized = true
     for (i in 0 until len) {
-        val code = input[i].code
-        if (!(code < 0x80 || code in 0x3400..0x4DBF || code in 0x4E00..0x9FFF)) {
+        val c = input[i]
+        if (c.code < 0x80) {
+            if (c in 'A'..'Z' || c <= ' ' && (c != ' ' || i == 0 || i == len - 1 || input[i - 1] <= ' ')) {
+                normalized = false
+            }
+        } else if (c.code !in 0x3400..0x4DBF && c.code !in 0x4E00..0x9FFF) {
             asciiOrCjk = false
             break
         }
     }
     if (asciiOrCjk) {
+        if (normalized) return input
         val sb = StringBuilder(len)
         var inSpace = true
         for (i in 0 until len) {

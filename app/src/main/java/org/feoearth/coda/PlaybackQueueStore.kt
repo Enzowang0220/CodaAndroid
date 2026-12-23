@@ -2,8 +2,13 @@
 package org.feoearth.coda
 
 import android.content.SharedPreferences
+import android.util.JsonReader
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONStringer
+import org.json.JSONTokener
+import java.io.StringReader
+import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -26,34 +31,113 @@ internal fun aggregateTracksForRestore(arrangement: QueueArrangement): Sequence<
     arrangement.slots.asSequence().filter { it.intent == PlaybackIntent.Aggregate }.map { it.track }
         .distinctBy(Track::id).take(MAX_QUEUE_VERSION_RESTORE_TRACKS)
 
-internal object PlaybackQueueCodec {
-    fun encode(arrangement: QueueArrangement): JSONObject = JSONObject().put("version", 1)
-        .put("slots", JSONArray(arrangement.slots.map { slot ->
-            JSONObject().put("id", slot.id).put("track", slot.track.toJson())
-                .put("source", slot.source).put("intent", slot.intent.name).put("offlineScope", slot.offlineScope)
-                .put("radio", slot.radio?.encode()).put("measuredDuration", slot.measuredDuration)
-        }))
-        .put("order", JSONArray(arrangement.permutation)).put("shuffled", arrangement.shuffled)
-
-    fun decode(record: JSONObject): QueueArrangement? {
-        if (record.optInt("version") != 1) return null
-        val items = record.optJSONArray("slots") ?: return null
-        val slots = (0 until items.length()).map {
-            val row = items.optJSONObject(it) ?: return null
-            val id = row.string("id")?.lowercase(Locale.ROOT)?.takeIf(HandoffCodec::uuid) ?: return null
-            val track = try {
-                Track.fromJson(row.getJSONObject("track"))
-            } catch (_: Exception) {
-                null
-            } ?: return null
-            QueueSlot(id, track, row.optLong("source"), playbackIntent(row.string("intent")), row.string("offlineScope"),
-                RadioState.decode(row.string("radio")), row.optLong("measuredDuration").takeIf { it > 0 })
+/** Startup only needs to decide whether to bind. The service validates the
+ * complete record on restore, including the permutation and occurrence IDs. */
+internal fun SharedPreferences.hasPersistedPlaybackQueue(): Boolean {
+    val arrangement = getString("queue-arrangement", null)
+    val raw = arrangement ?: getString("queue", null) ?: return false
+    return runCatching {
+        JsonReader(StringReader(raw)).use { reader ->
+            if (arrangement != null) {
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    if (reader.nextName() == "slots") break
+                    reader.skipValue()
+                }
+            }
+            reader.beginArray()
+            reader.hasNext()
         }
-        if (slots.mapTo(hashSetOf(), QueueSlot::id).size != slots.size) return null
-        val raw = record.optJSONArray("order") ?: return null
-        val order = (0 until raw.length()).map { raw.optInt(it, -1) }
-        if (!order.isQueuePermutation(slots.size)) return null
-        return QueueArrangement(slots, order, record.optBoolean("shuffled"))
+    }.getOrDefault(false)
+}
+
+/** Stream the existing v1 format a row at a time. A long playlist should never
+ * require a second, complete tree of JSONObject/JSONArray instances in memory. */
+internal object PlaybackQueueCodec {
+    fun encode(arrangement: QueueArrangement): String {
+        val out = JSONStringer().`object`().key("version").value(1L).key("slots").array()
+        for (slot in arrangement.slots) {
+            out.`object`().key("id").value(slot.id).key("track").value(slot.track.toJson())
+                .key("source").value(slot.source).key("intent").value(slot.intent.name)
+            slot.offlineScope?.let { out.key("offlineScope").value(it) }
+            slot.radio?.let { out.key("radio").value(it.encode()) }
+            slot.measuredDuration?.let { out.key("measuredDuration").value(it) }
+            out.endObject()
+        }
+        out.endArray().key("order").array()
+        for (index in arrangement.permutation) out.value(index.toLong())
+        return out.endArray().key("shuffled").value(arrangement.shuffled).endObject().toString()
+    }
+
+    /** The alternate-version sidecar is only consumed by restore. Visit the
+     * same distinct tracks as the reader, without retaining a second JSON tree.
+     * The complete queue, including duplicates, is always encoded separately. */
+    fun encodeVersions(arrangement: QueueArrangement, matches: (Track) -> List<Track>): String {
+        val out = JSONStringer().`object`()
+        for (track in aggregateTracksForRestore(arrangement)) {
+            val candidates = matches(track)
+            if (candidates.isEmpty()) continue
+            out.key(track.id).array()
+            for (candidate in candidates) out.value(candidate.toJson())
+            out.endArray()
+        }
+        return out.endObject().toString()
+    }
+
+    fun decode(raw: String): QueueArrangement? = try {
+        read(JSONTokener(raw))
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun read(input: JSONTokener): QueueArrangement? {
+        val header = JSONObject()
+        var slots: List<QueueSlot>? = null
+        input.entries('{', '}') {
+            val name = input.nextValue() as? String ?: return null
+            if (input.nextClean() != ':') return null
+            if (name == "slots") {
+                if (slots != null) return null
+                slots = readSlots(input) ?: return null
+            } else header.put(name, input.nextValue())
+        }
+        val rows = slots ?: return null
+        if (input.nextClean() != '\u0000' || header.optInt("version") != 1) return null
+        val rawOrder = header.optJSONArray("order") ?: return null
+        if (rawOrder.length() != rows.size) return null
+        val order = List(rows.size) { rawOrder.optInt(it, -1) }
+        if (!order.isQueuePermutation(rows.size)) return null
+        return QueueArrangement(rows, order, header.optBoolean("shuffled"))
+    }
+
+    private fun readSlots(input: JSONTokener): List<QueueSlot>? {
+        val ids = HashSet<String>()
+        val result = ArrayList<QueueSlot>()
+        input.entries('[', ']') {
+            val row = input.nextValue() as? JSONObject ?: return null
+            val id = row.string("id")?.lowercase(Locale.ROOT)?.takeIf(HandoffCodec::uuid) ?: return null
+            if (!ids.add(id)) return null
+            val track = Track.fromJson(row.getJSONObject("track"))
+            result.add(QueueSlot(id, track, row.optLong("source"), playbackIntent(row.string("intent")),
+                row.string("offlineScope"), RadioState.decode(row.string("radio")), row.optLong("measuredDuration").takeIf { it > 0 }))
+        }
+        return result
+    }
+
+    /** Only consume container delimiters here. The platform parser handles all
+     * strings, escaping, numbers and nested metadata via nextValue(). */
+    private inline fun JSONTokener.entries(open: Char, close: Char, entry: () -> Unit) {
+        if (nextClean() != open) throw syntaxError("Expected $open")
+        if (nextClean() == close) return
+        back()
+        while (true) {
+            entry()
+            when (nextClean()) {
+                close -> return
+                ',' -> Unit
+                else -> throw syntaxError("Missing separator")
+            }
+        }
     }
 }
 
@@ -70,10 +154,9 @@ internal class PlaybackQueueStore(
     )
 
     private data class LatestRequest(
-        val preferences: SharedPreferences,
+        val preferences: WeakReference<SharedPreferences>,
         var generation: Long,
-        var checkpoint: QueueCheckpoint,
-        var pending: Boolean,
+        var checkpoint: QueueCheckpoint?,
     )
 
     private val writeLock = Any()
@@ -139,20 +222,7 @@ internal class PlaybackQueueStore(
     }
 
     private fun load(updateWriterBaseline: Boolean): QueueCheckpoint {
-        latestPendingCheckpoint()?.let { pending ->
-            if (updateWriterBaseline) synchronized(writeLock) {
-                requestedArrangement = pending.arrangement
-                requestedCursor = pending.cursor()
-            }
-            return applyRestoreControls(pending)
-        }
-        val arrangement = try {
-            preferences.getString("queue-arrangement", null)?.let { PlaybackQueueCodec.decode(JSONObject(it)) }
-        } catch (_: Exception) {
-            null
-        }
-        if (arrangement == null) {
-            val legacy = loadLegacy()
+        while (true) {
             latestPendingCheckpoint()?.let { pending ->
                 if (updateWriterBaseline) synchronized(writeLock) {
                     requestedArrangement = pending.arrangement
@@ -160,35 +230,36 @@ internal class PlaybackQueueStore(
                 }
                 return applyRestoreControls(pending)
             }
+            val generation = preferences.getLong("queue-generation", 0L)
+            val arrangement = try {
+                preferences.getString("queue-arrangement", null)?.let(PlaybackQueueCodec::decode)
+            } catch (_: Exception) {
+                null
+            }
+            val checkpoint = if (arrangement == null) loadLegacy() else readCursor(arrangement)
+            // Parsing a large queue can span an entire save by the previous service.
+            // Never pair those rows with the cursor from a different generation.
+            if (latestPendingCheckpoint() != null || preferences.getLong("queue-generation", 0L) != generation) continue
+
+            generationSequence.accumulateAndGet(generation) { current, stored -> maxOf(current, stored) }
             if (updateWriterBaseline) synchronized(writeLock) {
-                // A legacy checkpoint has no slot identity in preferences; the next save must migrate it.
-                requestedArrangement = null
+                // Legacy checkpoints have no slot identity and must migrate on the
+                // next save. For all restores, repair stale or absent cursor metadata.
+                requestedArrangement = arrangement
                 requestedCursor = null
             }
-            return applyRestoreControls(legacy)
+            return applyRestoreControls(checkpoint)
         }
+    }
+
+    private fun readCursor(arrangement: QueueArrangement): QueueCheckpoint {
         val selected = preferences.getString("queue-slot", null)?.lowercase(Locale.ROOT)
-        val current = selected.takeIf { requested -> arrangement.slots.any { it.id == requested } }
+        val current = selected?.takeIf { requested -> arrangement.slots.any { it.id == requested } }
         val position = if (current != null) preferences.getLong("queue-position", 0L).coerceAtLeast(0) else 0L
-        val checkpoint = QueueCheckpoint(arrangement,
-            current ?: arrangement.order.firstOrNull()?.let { arrangement.slots[it].id }, position,
+        val first = if (arrangement.shuffled) arrangement.permutation.firstOrNull() ?: 0 else 0
+        return QueueCheckpoint(arrangement,
+            current ?: arrangement.slots.getOrNull(first)?.id, position,
             QueueRepeat.fromWire(preferences.getString("queue-repeat", null)))
-        latestPendingCheckpoint()?.let { pending ->
-            if (updateWriterBaseline) synchronized(writeLock) {
-                requestedArrangement = pending.arrangement
-                requestedCursor = pending.cursor()
-            }
-            return applyRestoreControls(pending)
-        }
-        generationSequence.accumulateAndGet(preferences.getLong("queue-generation", 0L)) { current, stored ->
-            maxOf(current, stored)
-        }
-        if (updateWriterBaseline) synchronized(writeLock) {
-            requestedArrangement = checkpoint.arrangement
-            // Preserve the existing first save after restore, which repairs absent or stale cursor metadata.
-            requestedCursor = null
-        }
-        return applyRestoreControls(checkpoint)
     }
 
     private fun applyRestoreControls(checkpoint: QueueCheckpoint): QueueCheckpoint {
@@ -262,7 +333,7 @@ internal class PlaybackQueueStore(
 
             val persistedGeneration = preferences.getLong("queue-generation", 0L)
             val generation = generationSequence.updateAndGet { maxOf(it, persistedGeneration) + 1L }
-            rememberLatestRequest(generation, checkpoint)
+            val takingOverWrite = rememberLatestRequest(generation, checkpoint)
             lastScheduledGeneration = generation
 
             val previous = pendingPayloadWrite
@@ -270,8 +341,9 @@ internal class PlaybackQueueStore(
                 generation = generation,
                 arrangement = arrangement,
                 cursor = cursor,
-                writeArrangement = forceArrangement || arrangementChanged || retryFailedWrite || rewriteRestoreControls || previous?.writeArrangement == true,
-                writeVersions = arrangementChanged || refreshVersions || retryFailedWrite || previous?.writeVersions == true,
+                writeArrangement = takingOverWrite || forceArrangement || arrangementChanged || retryFailedWrite ||
+                    rewriteRestoreControls || previous?.writeArrangement == true,
+                writeVersions = takingOverWrite || arrangementChanged || refreshVersions || retryFailedWrite || previous?.writeVersions == true,
             )
             requestedArrangement = arrangement
             requestedCursor = cursor
@@ -287,6 +359,7 @@ internal class PlaybackQueueStore(
         var drainedNormally = false
         try {
             while (true) {
+                var superseded = false
                 val write = synchronized(writeLock) {
                     val next = pendingPayloadWrite
                     if (next == null) {
@@ -295,6 +368,10 @@ internal class PlaybackQueueStore(
                         writerFinished = null
                         null
                     } else {
+                        // Decide before releasing the same lock that merges cursor saves.
+                        // Once detached, this write owns the arrangement: a later cursor-only
+                        // request depends on it reaching disk first.
+                        superseded = isSuperseded(next.generation)
                         pendingPayloadWrite = null
                         if (lastWriteFailure != null) next.copy(writeArrangement = true, writeVersions = true) else next
                     }
@@ -304,7 +381,7 @@ internal class PlaybackQueueStore(
                 }
 
                 try {
-                    persistPayload(write)
+                    if (!superseded) persistPayload(write)
                     synchronized(writeLock) {
                         lastWriteFailure = null
                         lastCompletedGeneration = maxOf(lastCompletedGeneration, write.generation)
@@ -333,16 +410,9 @@ internal class PlaybackQueueStore(
     }
 
     private fun persistPayload(write: PendingPayloadWrite) {
-        if (isSuperseded(write.generation)) return
-        val arrangementJson = if (write.writeArrangement) PlaybackQueueCodec.encode(write.arrangement).toString() else null
+        val arrangementJson = if (write.writeArrangement) PlaybackQueueCodec.encode(write.arrangement) else null
         val versionsJson = if (write.writeVersions) {
-            val versions = JSONObject()
-            write.arrangement.slots.asSequence().filter { it.intent == PlaybackIntent.Aggregate }.map { it.track }
-                .distinctBy(Track::id).forEach { track ->
-                    val matches = playbackVersions.aggregateTracks(track)
-                    if (matches.isNotEmpty()) versions.put(track.id, JSONArray(matches.map(Track::toJson)))
-                }
-            versions.toString()
+            PlaybackQueueCodec.encodeVersions(write.arrangement, playbackVersions::aggregateTracks)
         } else null
         val editor = preferences.edit()
         arrangementJson?.let {
@@ -378,33 +448,42 @@ internal class PlaybackQueueStore(
     }
 
     private fun latestPendingCheckpoint(): QueueCheckpoint? = synchronized(requestLock) {
-        latestRequests.lastOrNull { it.preferences === preferences && it.pending }?.checkpoint
+        latestRequests.lastOrNull { it.preferences.get() === preferences }?.checkpoint
     }
 
-    private fun rememberLatestRequest(generation: Long, checkpoint: QueueCheckpoint) = synchronized(requestLock) {
-        val existing = latestRequests.lastOrNull { it.preferences === preferences }
-        if (existing == null) latestRequests += LatestRequest(preferences, generation, checkpoint, pending = true)
+    /** Returns true if this writer is superseding another service's pending
+     * snapshot. A progress update then has to take responsibility for the rows
+     * and versions too, since the old writer may skip its obsolete work. */
+    private fun rememberLatestRequest(generation: Long, checkpoint: QueueCheckpoint): Boolean = synchronized(requestLock) {
+        latestRequests.removeAll { it.preferences.get() == null }
+        val existing = latestRequests.lastOrNull { it.preferences.get() === preferences }
+        val takingOver = existing?.checkpoint != null && existing.generation != lastScheduledGeneration
+        if (existing == null) latestRequests += LatestRequest(WeakReference(preferences), generation, checkpoint)
         else if (generation >= existing.generation) {
             existing.generation = generation
             existing.checkpoint = checkpoint
-            existing.pending = true
         }
+        takingOver
     }
 
     private fun isSuperseded(generation: Long): Boolean = synchronized(requestLock) {
-        latestRequests.lastOrNull { it.preferences === preferences }?.generation?.let { it > generation } == true
+        latestRequests.lastOrNull { it.preferences.get() === preferences }?.generation?.let { it > generation } == true
     }
 
     private fun markRequestCommitted(generation: Long) = synchronized(requestLock) {
-        latestRequests.lastOrNull { it.preferences === preferences }?.let { latest ->
-            if (latest.generation == generation) latest.pending = false
+        latestRequests.lastOrNull { it.preferences.get() === preferences }?.let { latest ->
+            // Keep the generation fence for older writers, but do not pin an
+            // entire playlist in process-wide state after the service stops.
+            if (latest.generation == generation) latest.checkpoint = null
         }
     }
 
     fun restoreVersions(arrangement: QueueArrangement) {
-        val versions = parseQueueVersionsForRestore(preferences.getString("queue-versions", "{}"))
-        aggregateTracksForRestore(arrangement).forEach { track ->
-            val matches = versions?.optJSONArray(track.id).objects().mapNotNull {
+        val versions = parseQueueVersionsForRestore(preferences.getString("queue-versions", "{}")) ?: return
+        if (versions.length() == 0) return
+        for (track in aggregateTracksForRestore(arrangement)) {
+            val rows = versions.optJSONArray(track.id) ?: continue
+            val matches = rows.objects().mapNotNull {
                 try {
                     Track.fromJson(it)
                 } catch (_: Exception) {

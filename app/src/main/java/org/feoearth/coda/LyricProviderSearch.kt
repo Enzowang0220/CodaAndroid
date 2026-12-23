@@ -11,6 +11,19 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONException
 import java.io.IOException
 
+/** Only track-derived queries can use the lyrics grant. Free text requires ordinary search. */
+internal class LyricMatchQuery private constructor(val keyword: String) {
+    companion object {
+        const val LIMIT = 20
+
+        fun forTrack(track: Track): List<LyricMatchQuery> {
+            val terms = LyricMatching.keywords(track)
+            return (terms.take(2) + terms.lastOrNull().orEmpty()).filter(String::isNotBlank)
+                .distinct().map(::LyricMatchQuery)
+        }
+    }
+}
+
 /** One provider's budget includes all keyword variants, including the native
  * catalogue retry. A hit spends a fetch slot only once, even across queries. */
 internal class LyricProviderSearch(private val gateway: LyricGateway) {
@@ -96,17 +109,15 @@ internal class LyricProviderSearch(private val gateway: LyricGateway) {
                 clock = direct.takeIf { it.quality.lineCount >= 3 }
             } else reference?.settle()
         }
-        val terms = LyricMatching.keywords(track)
         var aliases = aliasesFor(track, false)
         var aliasLookup = false
         var remaining = 4
-        val queries = (terms.take(2) + terms.lastOrNull().orEmpty()).filter(String::isNotBlank).distinct()
-        search@ for (keyword in queries) {
+        search@ for (term in LyricMatchQuery.forTrack(track)) {
             if (remaining == 0 || lastFailure is MusicRateLimit) break
             // A complete donor may still miss a verse on the native clock. Keep
             // checking alternatives, but bound only subsequent catalogue queries.
             // Let the repository retain published rows and mark timeouts stale.
-            suspend fun query() = attempt("search") { gateway.search(source, keyword) }
+            suspend fun query() = attempt("search") { gateway.match(source, term) }
             val batch = if (hasAlignedWords) withTimeout(OPTIONAL_SEARCH_MS) { query() } else query()
             if (batch == null) {
                 if (!singleProvider && lastFailure?.let { LyricFailure.from(it) } == LyricFailure.Rejected) break

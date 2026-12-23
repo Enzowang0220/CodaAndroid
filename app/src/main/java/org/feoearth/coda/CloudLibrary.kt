@@ -66,22 +66,26 @@ internal fun CloudLibrary(
         key(provider) { rememberScriptCloud(provider, accounts.generation(provider), visible) }
     }
     val title = stringResource(R.string.nav_cloud_title)
-    val inset = catalogInset(false)
-    Column(Modifier.widthIn(max = 700.dp).fillMaxSize()) {
+    val wide = LocalWideBrowse.current
+    Column(Modifier.widthIn(max = if (wide) Dp.Infinity else 700.dp).fillMaxSize()) {
         if (showBack) CatalogBackBar(stringResource(R.string.nav_library), title, back)
-        else Box(Modifier.padding(horizontal = inset)) { PageTitle(title) }
         if (providers.isEmpty()) {
             FeedStatus(false, false, stringResource(R.string.nav_cloud_none)) {}
             return@Column
         }
-        if (providers.size > 1) CollectionPlatformFilterRow(providers, selected, inset,
-            allTitle = stringResource(R.string.nav_cloud_all)) { if (selected != it) select(it) }
-        CloudFiles(states, model, bottom)
+        val sources: @Composable () -> Unit = {
+            if (providers.size > 1) CollectionPlatformFilterRow(providers, selected, if (wide) 0.dp else catalogInset(false),
+                allTitle = stringResource(R.string.nav_cloud_all)) { if (selected != it) select(it) }
+        }
+        if (!wide) sources()
+        CloudFiles(states, model, bottom, sources)
     }
 }
 
 @Composable
-internal fun CloudFiles(states: Map<MusicProvider, ScriptCloudState>, model: CodaModel, bottom: Dp) {
+internal fun CloudFiles(
+    states: Map<MusicProvider, ScriptCloudState>, model: CodaModel, bottom: Dp, sources: @Composable () -> Unit = {},
+) {
     var query by rememberSaveable { mutableStateOf("") }
     var order by rememberSaveable { mutableStateOf(SongOrder.Original) }
     var groupByProvider by rememberSaveable { mutableStateOf(false) }
@@ -96,57 +100,74 @@ internal fun CloudFiles(states: Map<MusicProvider, ScriptCloudState>, model: Cod
     }
     val displayed = listing
     val tracks = displayed?.queue.orEmpty()
+    LocalCoverFlowSongs.current?.PublishTracks(tracks, displayed == null || states.values.any { it.busy })
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val full = rememberLazyListState()
     val filtered = rememberLazyListState()
     val scroll = if (query.isBlank()) full else filtered
-    val inset = catalogInset(false)
-    LazyColumn(Modifier.fillMaxSize().imePadding(), state = scroll,
-        contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
-        item(key = "search") {
-            SearchField(query, { query = it; filtered.requestScrollToItem(0) },
-                stringResource(R.string.nav_cloud_search), { focus.clearFocus() },
-                Modifier.padding(horizontal = inset, vertical = 8.dp), capsule = true, cancellable = true)
-            Row(Modifier.fillMaxWidth().padding(horizontal = inset), verticalAlignment = Alignment.CenterVertically) {
-                TextButton({ model.play(tracks, 0) }, enabled = tracks.isNotEmpty()) {
-                    Text(stringResource(R.string.nav_play_all))
-                }
-                val count = if (displayed == null) stringResource(R.string.nav_loading)
-                    else stringResource(R.string.nav_song_count, tracks.size)
-                Text(count, Modifier.weight(1f))
-                Box {
-                    val menu = rememberCodaMenuState()
-                    IconButton({ menu.open() }) { Icon(PlayerIcons.More, stringResource(R.string.nav_more_actions)) }
-                    SongMoreMenu(menu, order, false, { order = it }) {
-                        if (states.size > 1) CodaMenuItem(stringResource(R.string.nav_cloud_group), selected = grouped) {
-                            menu.dismiss()
-                            groupByProvider = !grouped
-                        }
+    val wide = LocalWideBrowse.current
+    val inset = if (wide) 0.dp else catalogInset(false)
+    val search: @Composable () -> Unit = {
+        SearchField(query, { query = it; filtered.requestScrollToItem(0) },
+            stringResource(R.string.nav_cloud_search), { focus.clearFocus() },
+            Modifier.padding(horizontal = inset, vertical = if (wide) 0.dp else 8.dp),
+            height = if (wide) 44.dp else 40.dp, capsule = true, cancellable = true)
+    }
+    val actions: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth().padding(horizontal = inset), verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ model.play(tracks, 0) }, enabled = tracks.isNotEmpty()) {
+                Text(stringResource(R.string.nav_play_all))
+            }
+            val count = if (displayed == null) stringResource(R.string.nav_loading)
+                else stringResource(R.string.nav_song_count, tracks.size)
+            Text(count, Modifier.weight(1f))
+            Box {
+                val menu = rememberCodaMenuState()
+                IconButton({ menu.open() }) { Icon(PlayerIcons.More, stringResource(R.string.nav_more_actions)) }
+                SongMoreMenu(menu, order, false, { order = it }) {
+                    if (states.size > 1) CodaMenuItem(stringResource(R.string.nav_cloud_group), selected = grouped) {
+                        menu.dismiss()
+                        groupByProvider = !grouped
                     }
                 }
             }
         }
-        states.values.forEach { state ->
-            val section = displayed?.byProvider?.get(state.provider)
-            item(key = "controls/" + state.provider.sourceId) {
-                CloudSourceControls(state, section?.queue.orEmpty(), model, scope)
+    }
+    CollectionPanes(bottom, search = search, header = { size ->
+        sources()
+        val title = stringResource(R.string.nav_cloud_title)
+        val cover = Track("cloud", title, states.keys.singleOrNull()?.label.orEmpty(), artwork = tracks.firstOrNull()?.artwork)
+        TabletDetailHeader(cover, "", size, actions = actions)
+    }) { width ->
+        LazyColumn(Modifier.fillMaxSize().imePadding(), state = scroll,
+            contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
+            if (!wide) item(key = "search") {
+                search()
+                actions()
             }
-            if (section != null) cloudRows(section, states, model, false)
-        }
-        displayed?.merged?.let { cloudRows(it, states, model, states.size > 1) }
-        if (filter.isNotEmpty() && displayed?.empty == true
-            && states.values.none { it.busy || it.failed } && pages.any { it.second.isNotEmpty() }) {
-            item { FeedStatus(false, false, stringResource(R.string.nav_no_results)) {} }
+            states.values.forEach { state ->
+                val section = displayed?.byProvider?.get(state.provider)
+                item(key = "controls/" + state.provider.sourceId) {
+                    CloudSourceControls(state, section?.queue.orEmpty(), model, scope)
+                }
+                if (section != null) cloudRows(section, states, model, false, width, wide)
+            }
+            displayed?.merged?.let { cloudRows(it, states, model, states.size > 1, width, wide) }
+            if (filter.isNotEmpty() && displayed?.empty == true
+                && states.values.none { it.busy || it.failed } && pages.any { it.second.isNotEmpty() }) {
+                item { FeedStatus(false, false, stringResource(R.string.nav_no_results)) {} }
+            }
         }
     }
 }
 
 private fun LazyListScope.cloudRows(
-    section: CloudSection, states: Map<MusicProvider, ScriptCloudState>, model: CodaModel, showProvider: Boolean,
+    section: CloudSection, states: Map<MusicProvider, ScriptCloudState>, model: CodaModel, showProvider: Boolean, width: Dp, wide: Boolean,
 ) {
     val inset = catalogInset(false)
-    itemsIndexed(section.songs, key = { _, file -> "song/" + file.key }) { index, file ->
+    collectionRows(section.songs.size, width, wide, { "song/" + section.songs[it].key }, "cloud-song") { index ->
+        val file = section.songs[index]
         val state = states.getValue(file.provider)
         val canDelete = !state.busy && state.adapter.has("coda.cloud@1", "deleteCloudTrack")
         Box(Modifier.padding(horizontal = inset)) {

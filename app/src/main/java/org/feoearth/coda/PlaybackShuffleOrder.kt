@@ -14,11 +14,24 @@ internal fun shuffledPlaybackOrder(size: Int, current: Int, random: Random = Ran
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun Timeline.playbackOrder(shuffled: Boolean): List<Int> = buildList(windowCount) {
+internal fun Timeline.playbackOrder(shuffled: Boolean, previous: List<Int>? = null): List<Int> {
     var index = getFirstWindowIndex(shuffled)
-    while (index != C.INDEX_UNSET) {
-        add(index)
-        index = getNextWindowIndex(index, Player.REPEAT_MODE_OFF, shuffled)
+    val count = windowCount
+    if (previous != null && previous.size == count) {
+        var rank = 0
+        while (index != C.INDEX_UNSET && previous[rank] == index) {
+            rank++
+            index = getNextWindowIndex(index, Player.REPEAT_MODE_OFF, shuffled)
+        }
+        if (rank == count) return previous
+        // Shuffle edits are rare. Rebuild after the first difference.
+        index = getFirstWindowIndex(shuffled)
+    }
+    return buildList(count) {
+        while (index != C.INDEX_UNSET) {
+            add(index)
+            index = getNextWindowIndex(index, Player.REPEAT_MODE_OFF, shuffled)
+        }
     }
 }
 

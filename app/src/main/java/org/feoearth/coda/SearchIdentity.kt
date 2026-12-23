@@ -76,23 +76,42 @@ internal class SearchIdentity private constructor(
             if (name.isEmpty()) return null
             val editions = if (title.versions.isEmpty() && title.annotations.isEmpty() && title.variantDetails.isEmpty()) {
                 emptySet()
-            } else {
-                title.versions + title.annotations.filter { edition.containsMatchIn(it) && it !in plain } +
-                    title.variantDetails.flatMap { (tag, names) -> names.map { "$tag:$it" } }
+            } else buildSet {
+                addAll(title.versions)
+                for (note in title.annotations) if (edition.containsMatchIn(note) && note !in plain) add(note)
+                for ((tag, names) in title.variantDetails) for (detail in names) add("$tag:$detail")
             }
             return SearchIdentity(kind, name, editions, credits, album, duration, size, isrc)
         }
 
         private fun credit(name: String, aliases: List<String> = emptyList()): List<Set<String>> {
-            val parts = creditSeparator.split(name).map(String::trim).filter(String::isNotEmpty)
-            return (if (parts.size > 1) parts + name else parts).mapIndexed { index, part ->
-                spellings(part) + if (index == 0) aliases.flatMap(::spellings) else emptyList()
-            }.filter(Set<String>::isNotEmpty)
+            val parts = if (name.none { it in "/、,，;&＆" }) {
+                val part = name.trim()
+                if (part.isEmpty()) return emptyList()
+                if (aliases.isEmpty()) {
+                    val forms = spellings(part)
+                    return if (forms.isEmpty()) emptyList() else listOf(forms)
+                }
+                listOf(part)
+            } else creditSeparator.split(name).map(String::trim).filter(String::isNotEmpty)
+            return buildList {
+                for ((i, part) in parts.withIndex()) {
+                    val forms = spellings(part)
+                    val names = if (i != 0 || aliases.isEmpty()) forms else buildSet {
+                        addAll(forms)
+                        for (alias in aliases) addAll(spellings(alias))
+                    }
+                    if (names.isNotEmpty()) add(names)
+                }
+                if (parts.size > 1) spellings(name).takeIf { it.isNotEmpty() }?.let(::add)
+            }
         }
 
         private fun spellings(name: String): Set<String> {
             if (name.isEmpty()) return emptySet()
-            if (decorated.containsMatchIn(name)) return setOf(name.trim().lowercase(Locale.ROOT))
+            if (name.any { it != ' ' && !it.isLetterOrDigit() } && decorated.containsMatchIn(name)) {
+                return setOf(name.trim().lowercase(Locale.ROOT))
+            }
             var hasBracket = false
             for (i in 0 until name.length) {
                 val c = name[i]

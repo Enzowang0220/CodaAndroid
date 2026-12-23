@@ -4,6 +4,8 @@ package org.feoearth.coda
 import android.app.Application
 import android.os.Looper
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -67,6 +69,40 @@ class SettingsNavigationTest : CodaSettingsComposeFixture() {
             awaitLabel("关于").press()
             assertEquals(SettingsPage.About, opened)
             assertFalse(nodes().any { "睡眠定时" in it.labels || "自动过渡" in it.labels })
+        }
+    }
+
+    @Test @Config(sdk = [35], qualifiers = "w1440dp-h960dp-land-mdpi")
+    fun tabletKeepsOneSidebarAndTheCurrentDetailAcrossResize() {
+        assertNull(settingsSidebarWidth(920.dp, 1f))
+        assertNull(settingsSidebarWidth(1024.dp, 1.6f))
+        assertEquals(420.dp, settingsSidebarWidth(1440.dp, 1f))
+        val current = mutableStateOf(SettingsPage.Overview)
+        var available by mutableIntStateOf(1366)
+        render(true, content = {
+            Column(Modifier.requiredWidth(available.dp)) {
+                SettingsNavigator(current, SettingsPage.Overview, true, rememberSaveableStateHolder(), true, {}) { page, modifier, _ ->
+                    Column(modifier) {
+                        if (page == SettingsPage.Overview) {
+                            SettingsLine("选择歌词", action = { current.value = SettingsPage.Lyrics })
+                            SettingsLine("选择播放", action = { current.value = SettingsPage.Playback })
+                        } else SettingsLine("内容 " + page.title)
+                    }
+                }
+            }
+        }) {
+            val sidebar = awaitLabel("选择歌词")
+            assertTrue(sidebar.boundsInRoot.right <= awaitLabel("内容 通用").boundsInRoot.left)
+            sidebar.press()
+            awaitLabel("内容 歌词")
+            awaitLabel("选择播放").press()
+            awaitLabel("内容 播放与音质")
+            available = 800
+            awaitLabel("内容 播放与音质") { nodes().none { "选择播放" in it.labels } }
+            available = 1280
+            awaitLabel("选择播放")
+            assertEquals(1, nodes().count { "内容 播放与音质" in it.labels })
+            assertEquals(SettingsPage.Playback, current.value)
         }
     }
 

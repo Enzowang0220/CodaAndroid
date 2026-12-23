@@ -19,14 +19,48 @@ internal enum class NowPlayingLayout {
     }
 }
 
-internal data class TabletPlayerColumns(val playbackWidth: Dp, val controlsWidth: Dp, val trailingInset: Dp)
-
-internal fun tabletPlayerColumns(width: Dp): TabletPlayerColumns {
-    // The leading edge of the centered 44 dp handle is the panel divider.
+/** v0.1.7 NowPlayingSplitColumnPlan. Height is measured between the handle
+ * and bottom safe margin. Solve the cover and the controls at the same scale. */
+internal class TabletPlayerPlan(width: Dp, height: Dp, textHeight: Dp) {
     val playbackWidth = ((width - 44.dp) / 2).coerceAtLeast(0.dp)
-    val preferredInset = (width * .05f).coerceIn(24.dp, 72.dp)
-    val inset = minOf(preferredInset, ((playbackWidth - 248.dp) / 2).coerceAtLeast(0.dp))
-    return TabletPlayerColumns(playbackWidth, minOf(520.dp, playbackWidth - inset * 2), preferredInset)
+    private val inset = (width * .05f).coerceIn(24.dp, 72.dp)
+    private val minInset = minOf(inset, maxOf(32.dp, width * .03f))
+    val footerHeight = 44.dp
+    private val minimumFooter = footerHeight + 16.dp
+    private val gaps = 32.dp + 12.dp + 12.dp + 25.dp
+    private val rows = textHeight + 52.dp + 64.dp + 32.dp
+    // Very short Android multi-windows scroll the left column rather than losing controls.
+    private val area = maxOf(height, minimumFooter + (gaps + rows) * .9f + minOf(248.dp, playbackWidth - minInset * 2))
+    private fun stack(scale: Float) = (rows + gaps) * scale + minimumFooter
+    private fun cover(scale: Float): Dp {
+        val limit = area - stack(scale)
+        val preferred = minOf(playbackWidth - inset * 2, limit)
+        val growth = (limit - preferred - 40.dp).coerceAtLeast(0.dp)
+        return minOf(playbackWidth - minInset * 2, limit, preferred + growth).coerceAtLeast(0.dp)
+    }
+
+    val scale: Float
+    init {
+        var value = 1f
+        repeat(8) { value = (cover(value) / 420.dp).coerceIn(.9f, 1.2f) }
+        scale = value
+    }
+    val coverSize = cover(scale)
+    val trailingInset = maxOf(minInset, (playbackWidth - coverSize) / 2)
+    private val surplus = (area - coverSize - stack(scale)).coerceAtLeast(0.dp)
+    private val extraGap = minOf(surplus * .35f, gaps * scale * .5f)
+    private val gapScale = scale + extraGap / gaps
+    val topPadding = (surplus - extraGap) / 2
+    val footerGap = 16.dp + topPadding
+    val artworkGap = 32.dp * gapScale
+    val metadataHeight = textHeight * scale
+    val metadataGap = 12.dp * gapScale
+    val progressHeight = 52.dp * scale
+    val progressGap = 12.dp * gapScale
+    val transportHeight = 64.dp * scale
+    val transportGap = 25.dp * gapScale
+    val volumeHeight = 32.dp * scale
+    val sliderHeight = 7.dp * minOf(1.1f, scale)
 }
 
 internal fun tabletPortraitPlayerWidth(width: Dp): Dp {

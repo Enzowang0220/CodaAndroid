@@ -5,7 +5,7 @@ Copyright © 2026 FeoEarth 及 Coda Android 贡献者。Android 版按 [GNU Affe
 ## 来源与修改
 
 - Android 版是 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) 的非官方移植，保留 Wow-CaiCai 及贡献者的版权。最初基于 [v0.1.4](https://github.com/Wow-CaiCai/Coda/tree/6bcc56c13a02091a90ef7bd1dc4d9104855700cd)，后续参照 [v0.1.7](https://github.com/Wow-CaiCai/Coda/tree/1e8deb626ff2b2d270bd967a2a9e1c8f674b8c4c) 的播放、歌词、交互和插件设计。上游的 [missuo/Kumone](https://github.com/missuo/kumone) 保留 [LGPL v3 声明](ThirdPartyNotices/Kumone-LGPL-3.0.txt)及 [Beans-Music 的 MIT 声明](ThirdPartyNotices/Beans-Music.md)。
-- 2026 年，FeoEarth 及贡献者使用 Kotlin、Jetpack Compose、Media3 与 JNI 实现 Android 界面、音频播放、平台插件隔离、系统媒体服务和车载适配。2026 年 12 月的修改包括录音匹配、歌单分页、登录验证、快捷方式及按签名和构建号检查更新。跨平台匹配参照 [Coda Windows 0.1.3](https://github.com/FeoEarth/CodaWindows)（FeoEarth 及贡献者，AGPL-3.0-or-later）。
+- 2026 年，FeoEarth 及贡献者使用 Kotlin、Jetpack Compose、Media3 与 JNI 实现 Android 界面、音频播放、平台插件隔离、系统媒体服务和车载适配。2026 年 12 月的修改包括录音匹配、歌单分页、登录验证、快捷方式、按签名和构建号检查更新、平板与折叠屏布局以及跨平台歌词匹配的权限管理。跨平台匹配参照 [Coda Windows 0.1.3](https://github.com/FeoEarth/CodaWindows)（FeoEarth 及贡献者，AGPL-3.0-or-later）。
 - 歌词同步、声部、逐字时间及 AutoMix 算法含 youshen2 和 [MeloX 贡献者的改编代码](ThirdPartyNotices/MeloX.md)，相关文件保留 [GPL-3.0-only](ThirdPartyNotices/MeloX-LICENSE)。GPLv3 与 AGPLv3 第 13 条允许组合，两部分各自的条款继续适用。
 - KRC 歌词解码经 Coda 改编自 WXRIW 及贡献者的 [Lyricify Lyrics Helper](ThirdPartyNotices/Lyricify-Lyrics-Helper.md)（[Apache-2.0](ThirdPartyNotices/Lyricify-Lyrics-Helper-LICENSE)）。LRCX 时间还原参考 [Bodian](ThirdPartyNotices/Bodian.md)。汽水音频处理沿用 [libresoda 与 music-lib 的声明](ThirdPartyNotices/libresoda-NOTICE.md)和 [AGPL 许可](ThirdPartyNotices/libresoda-AGPL-3.0.txt)，详见[来源与变更](ThirdPartyNotices/Qishui-API.md)。
 

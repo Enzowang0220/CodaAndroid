@@ -62,10 +62,10 @@ internal fun ListeningReportShareCard(
             }
         }
     }
-    SettingsSheet(settingsBackground(false), atRoot = true, dismiss = dismiss, title = title) {
+    SettingsSheet(settingsBackground(false), atRoot = true, dismiss = dismiss, title = title) { close ->
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             CenteredActionToolbar(title, Modifier.fillMaxWidth().padding(horizontal = 8.dp), start = {}, end = {
-                TextButton(onClick = dismiss) {
+                TextButton(onClick = close) {
                     Text(stringResource(R.string.report_card_done), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 }
             })

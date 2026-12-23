@@ -39,18 +39,13 @@ internal object CoverFlowArtworkSpec {
     const val PREFETCH_AHEAD = 7
     const val MAX_PREFETCH_CONCURRENCY = 3
 
-    fun resolve(rawArtwork: String, offlineFile: File?): CoverFlowArtworkTarget {
-        if (offlineFile != null) {
-            return CoverFlowArtworkTarget(
-                data = offlineFile,
-                cacheKey = "coda:coverflow:file:${offlineFile.absolutePath}:$ARTWORK_PX",
-            )
-        }
-        val normalized = coverUrl(rawArtwork, ARTWORK_PX)
-        return CoverFlowArtworkTarget(
-            data = normalized,
-            cacheKey = "coda:coverflow:url:$normalized:$ARTWORK_PX",
-        )
+    fun resolve(rawArtwork: String, offlineFile: File?): CoverFlowArtworkTarget =
+        fromData(offlineFile ?: coverUrl(rawArtwork, ARTWORK_PX))
+
+    fun fromData(data: Any): CoverFlowArtworkTarget = if (data is File) {
+        CoverFlowArtworkTarget(data, "coda:coverflow:file:${data.absolutePath}:$ARTWORK_PX")
+    } else {
+        CoverFlowArtworkTarget(data, "coda:coverflow:url:$data:$ARTWORK_PX")
     }
 
     fun resolve(context: Context, rawArtwork: String): CoverFlowArtworkTarget {
@@ -68,9 +63,6 @@ internal object CoverFlowArtworkSpec {
             .crossfade(false)
             .build()
 
-    fun buildRequest(context: Context, rawArtwork: String): ImageRequest =
-        buildRequest(context, resolve(context, rawArtwork))
-
     /**
      * Returns deduplicated artwork keys around [centerIndex], prioritized outward from center
      * (`center`, `center + 1`, `center - 1`, `center + 2`, `center - 2`, ...).
@@ -80,6 +72,7 @@ internal object CoverFlowArtworkSpec {
         centerIndex: Int,
         behind: Int = PREFETCH_BEHIND,
         ahead: Int = PREFETCH_AHEAD,
+        visible: IntRange = IntRange.EMPTY,
     ): List<String> {
         if (items.isEmpty()) return emptyList()
         val center = centerIndex.coerceIn(0, items.lastIndex)
@@ -97,6 +90,9 @@ internal object CoverFlowArtworkSpec {
                 if (left >= minIndex) items[left].artwork?.takeIf { it.isNotBlank() }?.let(ordered::add)
             }
         }
+        // The visible painters already request these keys. This also removes
+        // duplicates (e.g. a second song on the same album outside the viewport).
+        for (index in visible) items.getOrNull(index)?.artwork?.let(ordered::remove)
         return ordered.toList()
     }
 }
@@ -123,17 +119,21 @@ internal class CoverFlowPrefetchQueue(
     fun updateWindow(desiredTargets: List<CoverFlowArtworkTarget>) {
         val desiredSet = desiredTargets.mapTo(HashSet(desiredTargets.size)) { it.cacheKey }
 
-        // Cancel stale in-flight requests outside the new window.
+        // Completion can run synchronously on Main.immediate and mutate the map.
+        // Detach stale jobs before cancellation, cancelling queued jobs first.
+        val stale = ArrayList<Job>()
         val iterator = inFlight.entries.iterator()
         while (iterator.hasNext()) {
             val (key, job) = iterator.next()
             if (key !in desiredSet) {
-                job.cancel()
                 iterator.remove()
+                stale.add(job)
             } else if (!job.isActive) {
                 iterator.remove()
             }
         }
+
+        for (i in stale.lastIndex downTo 0) stale[i].cancel()
 
         // Launch missing requests in center-out priority order.
         for (target in desiredTargets) {
@@ -163,8 +163,9 @@ internal class CoverFlowPrefetchQueue(
     }
 
     fun cancelAll() {
-        inFlight.values.forEach { it.cancel() }
+        val remaining = inFlight.values.toList()
         inFlight.clear()
+        for (i in remaining.lastIndex downTo 0) remaining[i].cancel()
     }
 
     internal val activeCount: Int get() = inFlight.size

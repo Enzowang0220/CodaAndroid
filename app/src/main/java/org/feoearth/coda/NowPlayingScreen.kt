@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package org.feoearth.coda
 
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.SideEffect
 import android.view.accessibility.AccessibilityManager
@@ -8,6 +9,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Transition
@@ -41,7 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -70,6 +75,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.media3.common.Player
 import kotlinx.coroutines.delay
 
@@ -89,7 +96,6 @@ internal fun PlayerScreen(
     var panel by rememberSaveable { mutableStateOf<NowPlayingPage?>(null) }
     // The panel follows playback. Save visibility only, never a stale copy of the song or its plugin data.
     var showFavorite by rememberSaveable { mutableStateOf(false) }
-    var collapsed by rememberSaveable { mutableStateOf(false) }
     var controlActivity by remember { mutableIntStateOf(0) }
     var touchingControls by remember { mutableStateOf(false) }
     val lyricList = key(track?.id) { rememberLazyListState() }
@@ -102,7 +108,7 @@ internal fun PlayerScreen(
                 val insets = layoutInsets.asPaddingValues()
                 val direction = LocalLayoutDirection.current
                 val safeWidth = (maxWidth - insets.calculateLeftPadding(direction) - insets.calculateRightPadding(direction)).coerceAtLeast(0.dp)
-                val tablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
+                val tablet = shared.tabletDevice
                 val window = LocalWindowInfo.current.containerSize
                 val height = if (tablet || window.height <= 0) maxHeight else with(LocalDensity.current) { window.height.toDp() }
                 val safeHeight = (height - insets.calculateTopPadding() - insets.calculateBottomPadding()).coerceAtLeast(0.dp)
@@ -146,6 +152,8 @@ internal fun PlayerScreen(
                 val lyricsResolved = lyricState.resolved
                 val canCollapse = expanded && !transitioning && usesLyricsOverlay && hasLyrics && !touchExploration
                 val playing = model.playing
+                var collapsed by rememberLyricControlsHidden(page == NowPlayingPage.Lyrics, playing, model.buffering,
+                    touchExploration, lyricsResolved && !hasLyrics)
                 val controlsCollapsed = collapsed && usesLyricsOverlay && !touchExploration && (hasLyrics || !lyricsResolved)
                 val reveal = {
                     controlActivity++
@@ -157,11 +165,7 @@ internal fun PlayerScreen(
                 }
                 val accessibility = LocalAccessibilityManager.current
                 val overlayOpen = codaOverlayIsOpen() || qualityMenu
-                LaunchedEffect(page, playing, touchExploration) { reveal() }
-                LaunchedEffect(track?.id, hasLyrics, lyricsResolved) {
-                    if (lyricsResolved && !hasLyrics) reveal() else controlActivity++
-                }
-                LaunchedEffect(canCollapse, playing, collapsed, touchingControls, overlayOpen, controlActivity, layout) {
+                LaunchedEffect(track?.id, canCollapse, playing, collapsed, touchingControls, overlayOpen, controlActivity, layout) {
                     if (!canCollapse || !playing || collapsed || touchingControls || overlayOpen) return@LaunchedEffect
                     delay(accessibility?.calculateRecommendedTimeoutMillis(3_000, containsControls = true) ?: 3_000)
                     collapsed = true
@@ -195,7 +199,7 @@ internal fun PlayerScreen(
                         .onGloballyPositioned { cover.fullViewport = it }) {
                         if (landscape) {
                             PhoneLandscapePlayer(model, track, page, lyricList, selectPage,
-                                expanded, close, controlsCollapsed, qualityMenu, { qualityMenu = it }, controlTouch,
+                                expanded, close, controlsCollapsed, hasLyrics, qualityMenu, { qualityMenu = it }, controlTouch,
                                 Modifier.fillMaxSize().then(blankTaps).windowInsetsPadding(layoutInsets), openCollection)
                         } else if (layout == NowPlayingLayout.TabletLandscape) {
                             Column(Modifier.fillMaxSize().windowInsetsPadding(layoutInsets).padding(bottom = 8.dp)) {
@@ -208,7 +212,7 @@ internal fun PlayerScreen(
                             SideEffect { cover.panel = page != NowPlayingPage.Cover }
                             CompositionLocalProvider(LocalCoverEndpoint provides if (RuntimeSafety.mode.simpleGraphics) null else CoverEndpoint(cover, CoverSlot.Large)) {
                                 PortraitPlayerWithControls(model, track, page, lyricList, selectPage,
-                                    controlsCollapsed, qualityMenu, { qualityMenu = it }, tabletPortrait, expanded, close,
+                                    controlsCollapsed, hasLyrics, qualityMenu, { qualityMenu = it }, tabletPortrait, expanded, close,
                                     controlTouch, Modifier.fillMaxSize().then(blankTaps).windowInsetsPadding(layoutInsets), openCollection)
                             }
                             if (!globalCover && !RuntimeSafety.mode.simpleGraphics && track != null) PlayerCoverOverlay(track, cover)
@@ -242,7 +246,7 @@ private fun Modifier.observeControlTouches(enabled: Boolean, onPressed: (Boolean
 private fun PhoneLandscapePlayer(
     model: CodaModel, track: Track?, page: NowPlayingPage, lyricList: LazyListState,
     selectPage: (NowPlayingPage?) -> Unit, expanded: Boolean, close: () -> Unit,
-    collapsed: Boolean, qualityMenu: Boolean, onQualityMenuChange: (Boolean) -> Unit,
+    collapsed: Boolean, hasLyrics: Boolean, qualityMenu: Boolean, onQualityMenuChange: (Boolean) -> Unit,
     onControlPress: (Boolean) -> Unit, modifier: Modifier, openCollection: (CatalogEntry) -> Unit,
 ) {
     BoxWithConstraints(modifier.testTag("landscapeNowPlaying")) {
@@ -264,18 +268,11 @@ private fun PhoneLandscapePlayer(
                     split = true, openCollection = openCollection)
             }
             Box(Modifier.width(plan.panelWidth).fillMaxHeight()) {
-                val lyrics = page == NowPlayingPage.Lyrics
-                val hasLyrics = lyrics && model.lyricsStore.forTrack(track).document?.lines?.isNotEmpty() == true
                 val controls = if (hasLyrics) plan.lyricInsets(collapsed) else LyricControlsInsets()
-                PlayerContent(model, track, page, lyricList,
-                    { selectPage(null) },
-                    Modifier.fillMaxSize().padding(bottom = when {
-                        hasLyrics -> 0.dp
-                        lyrics -> plan.metrics.overlayHeight
-                        else -> plan.metrics.utilityHeight
-                    }), controls)
+                PlayerContent(model, track, page, lyricList, { selectPage(null) },
+                    Modifier.fillMaxSize(), controls, plan.metrics)
                 FloatingPlaybackControls(model, page, selectPage, plan.controlsWidth, plan.metrics, allowsCover = false,
-                    collapsed, qualityMenu, onQualityMenuChange, onControlPress, Modifier.fillMaxSize())
+                    annotationSpace = plan.contentHeight - plan.overlayHeight, collapsed, qualityMenu, onQualityMenuChange, onControlPress, Modifier.fillMaxSize())
             }
         }
         Box(Modifier.align(Alignment.TopCenter).width(PhoneLandscapePlayerPlan.HandleTouchWidth).height(PhoneLandscapePlayerPlan.ContentTop)
@@ -291,7 +288,7 @@ private fun PhoneLandscapePlayer(
 @Composable
 private fun FloatingPlaybackControls(
     model: CodaModel, page: NowPlayingPage, selectPage: (NowPlayingPage) -> Unit, width: Dp,
-    metrics: PlayerControlMetrics, allowsCover: Boolean, collapsed: Boolean, qualityMenu: Boolean,
+    metrics: PlayerControlMetrics, allowsCover: Boolean, annotationSpace: Dp, collapsed: Boolean, qualityMenu: Boolean,
     onQualityMenuChange: (Boolean) -> Unit, onControlPress: (Boolean) -> Unit, modifier: Modifier,
 ) {
     val lyrics = page == NowPlayingPage.Lyrics
@@ -299,44 +296,49 @@ private fun FloatingPlaybackControls(
     val transition = updateTransition(!collapsed, label = "Floating lyric controls")
     val reduced = LocalReducedMotion.current
     Box(modifier) {
-        if (lyrics) {
-            val annotation = transition.animateFloat(transitionSpec = {
-                if (reduced) snap() else tween(240, if (targetState) 0 else 100, FastOutSlowInEasing)
-            }, label = "Lyric annotations") { if (it) 1f else 0f }
-            LyricAnnotationButtons(model, visible = true, modifier = Modifier.align(Alignment.BottomEnd)
-                .height(44.dp)
-                .then(if (collapsed) Modifier.clearAndSetSemantics {} else Modifier)
-                .graphicsLayer {
-                    val progress = annotation.value
-                    alpha = progress
-                    if (!reduced) {
-                        translationY = (-metrics.overlayHeight * progress + 64.dp * (1 - progress)).toPx()
-                        scaleX = .82f + .18f * progress
-                        scaleY = scaleX
-                    } else translationY = -metrics.overlayHeight.toPx()
-                }, enabled = !collapsed)
-        }
-        if (!full) {
-            PlayerUtilityBar(model, page, selectPage, allowsCover, Modifier.align(Alignment.BottomCenter)
-                .width(width).height(metrics.utilityHeight))
-        } else {
-            Column(Modifier.align(Alignment.BottomCenter).width(width).observeControlTouches(!collapsed, onControlPress)
-                .then(if (collapsed) Modifier.clearAndSetSemantics {} else Modifier)) {
-                PlayerControlLayer(transition, metrics.progressHeight, 180.dp, 25, 75) {
-                    PlayerScrubber(model, qualityMenu, onQualityMenuChange, metrics, enabled = !collapsed)
+        val annotation = transition.animateFloat(transitionSpec = {
+            if (reduced) snap() else tween(240, if (targetState) 0 else 100, FastOutSlowInEasing)
+        }, label = "Lyric annotations") { if (it) 1f else 0f }
+        LyricAnnotationButtons(model, visible = lyrics, modifier = Modifier.align(Alignment.BottomEnd)
+            .then(if (collapsed) Modifier.clearAndSetSemantics {} else Modifier)
+            .graphicsLayer {
+                val progress = annotation.value
+                alpha = progress
+                if (!reduced) {
+                    translationY = (-metrics.overlayHeight * progress + 64.dp * (1 - progress)).toPx()
+                    scaleX = .82f + .18f * progress
+                    scaleY = scaleX
+                } else translationY = -metrics.overlayHeight.toPx()
+            }.observeControlTouches(lyrics && !collapsed, onControlPress),
+            enabled = !collapsed, availableHeight = annotationSpace)
+        // The utility row is the same control across pages. Retain its focus, press and
+        // selection while the transport above it leaves or returns.
+        Column(Modifier.align(Alignment.BottomCenter).width(width).observeControlTouches(full && !collapsed, onControlPress)
+            .then(if (collapsed) Modifier.clearAndSetSemantics {} else Modifier)) {
+            AnimatedVisibility(visible = full,
+                enter = if (reduced) EnterTransition.None else fadeIn(tween(180, easing = CodaEaseOut)) +
+                    slideInVertically(tween(240, easing = CodaEaseOut)) { it / 7 },
+                exit = if (reduced) ExitTransition.None else fadeOut(tween(150)) +
+                    slideOutVertically(tween(190)) { it / 7 },
+            ) {
+                val interactive = full && !collapsed
+                Column(if (full) Modifier else Modifier.clearAndSetSemantics {}) {
+                    PlayerControlLayer(transition, metrics.progressHeight, 180.dp, 25, 75) {
+                        PlayerScrubber(model, qualityMenu, onQualityMenuChange, metrics, enabled = interactive)
+                    }
+                    Spacer(Modifier.height(metrics.progressGap))
+                    PlayerControlLayer(transition, metrics.transportHeight, 165.dp, 50, 50) {
+                        PlayerTransport(model, metrics.transportHeight, enabled = interactive)
+                    }
+                    Spacer(Modifier.height(metrics.transportGap))
+                    PlayerControlLayer(transition, metrics.volumeHeight, 148.dp, 75, 25) {
+                        PlayerVolume(thickness = metrics.sliderHeight, sliderHeight = metrics.volumeHeight, enabled = interactive)
+                    }
+                    Spacer(Modifier.height(metrics.utilityGap))
                 }
-                Spacer(Modifier.height(metrics.progressGap))
-                PlayerControlLayer(transition, metrics.transportHeight, 165.dp, 50, 50) {
-                    PlayerTransport(model, compact = false, metrics = metrics, enabled = !collapsed)
-                }
-                Spacer(Modifier.height(metrics.transportGap))
-                PlayerControlLayer(transition, metrics.volumeHeight, 148.dp, 75, 25) {
-                    PlayerVolume(thickness = metrics.sliderHeight, sliderHeight = metrics.volumeHeight, enabled = !collapsed)
-                }
-                Spacer(Modifier.height(metrics.utilityGap))
-                PlayerControlLayer(transition, metrics.utilityHeight, 128.dp, 100, 0) {
-                    PlayerUtilityBar(model, page, selectPage, allowsCover, Modifier.fillMaxHeight(), enabled = !collapsed)
-                }
+            }
+            PlayerControlLayer(transition, metrics.utilityHeight, 128.dp, 100, 0) {
+                PlayerUtilityBar(model, page, selectPage, allowsCover, Modifier.fillMaxHeight(), enabled = !collapsed)
             }
         }
     }
@@ -385,36 +387,41 @@ private fun TabletLandscapePlayer(
     onQualityMenuChange: (Boolean) -> Unit, modifier: Modifier, openCollection: (CatalogEntry) -> Unit,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val columns = tabletPlayerColumns(maxWidth)
-        val compact = maxHeight < 740.dp
         val text = playerMetadataText(split = true)
-        val metadata = PlayerMetadataPlan(columns.controlsWidth, text.height, text.titleEm, track.actionCount)
+        val plan = remember(maxWidth, maxHeight, text) { TabletPlayerPlan(maxWidth, maxHeight, text.height) }
+        val metadata = PlayerMetadataPlan(plan.coverSize, plan.metadataHeight, text.titleEm * plan.scale, track.actionCount)
         Row(Modifier.fillMaxSize()) {
-            Column(Modifier.width(columns.playbackWidth).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Column(Modifier.width(columns.controlsWidth), horizontalAlignment = Alignment.CenterHorizontally) {
-                        BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth()
-                            .padding(bottom = if (compact) 24.dp else 32.dp), contentAlignment = Alignment.Center) {
-                            val cover = minOf(maxWidth, maxHeight)
-                            if (cover > 0.dp) Box(Modifier.size(cover), contentAlignment = Alignment.Center) {
-                                PlayerArtwork(model, track, cover, pausedScale = .95f, openCollection = openCollection)
-                            }
-                        }
-                        PlayerTrackInfo(model, track, Modifier.fillMaxWidth(), metadata,
-                            favoriteSelected = page == NowPlayingPage.Favorite, toggleFavoritePanel = { selectPage(NowPlayingPage.Favorite) },
-                            split = true, openCollection = openCollection)
-                        Spacer(Modifier.height(8.dp))
-                        PlayerPlaybackControls(model, qualityMenu, onQualityMenuChange, compact, showVolume = true)
+            Column(Modifier.width(plan.playbackWidth).fillMaxHeight().verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.width(plan.coverSize)) {
+                    Spacer(Modifier.height(plan.topPadding))
+                    Box(Modifier.size(plan.coverSize).testTag("splitPlayerArtwork"), contentAlignment = Alignment.Center) {
+                        PlayerArtwork(model, track, plan.coverSize, pausedScale = .95f, openCollection = openCollection)
                     }
+                    Spacer(Modifier.height(plan.artworkGap))
+                    PlayerTrackInfo(model, track, Modifier.fillMaxWidth().height(plan.metadataHeight), metadata,
+                        favoriteSelected = page == NowPlayingPage.Favorite, toggleFavoritePanel = { selectPage(NowPlayingPage.Favorite) },
+                        split = true, openCollection = openCollection, metadataScale = plan.scale)
+                    Spacer(Modifier.height(plan.metadataGap))
+                    PlaybackProgress(model, rowHeight = plan.progressHeight, thickness = plan.sliderHeight) {
+                        NowPlayingQualityControl(model, qualityMenu, onQualityMenuChange,
+                            Modifier.align(Alignment.BottomCenter).widthIn(max = 148.dp), true)
+                    }
+                    Spacer(Modifier.height(plan.progressGap))
+                    PlayerTransport(model, plan.transportHeight, plan.scale)
+                    Spacer(Modifier.height(plan.transportGap))
+                    PlayerVolume(thickness = plan.sliderHeight, sliderHeight = plan.volumeHeight)
+                    Spacer(Modifier.height(plan.footerGap))
+                    PlayerUtilityBar(model, page, selectPage, allowsCover = false, modifier = Modifier.height(plan.footerHeight))
                 }
-                Spacer(Modifier.height(16.dp))
-                PlayerUtilityBar(model, page, selectPage, allowsCover = false, modifier = Modifier.width(columns.controlsWidth))
             }
-            Column(Modifier.weight(1f).fillMaxHeight().padding(end = columns.trailingInset)) {
+            Column(Modifier.weight(1f).fillMaxHeight().padding(end = plan.trailingInset)) {
                 PlayerContent(model, track, page, lyricList,
                     { selectPage(null) }, Modifier.weight(1f))
                 Spacer(Modifier.height(8.dp))
-                LyricAnnotationButtons(model, page == NowPlayingPage.Lyrics, Modifier.height(44.dp))
+                Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterEnd) {
+                    LyricAnnotationButtons(model, page == NowPlayingPage.Lyrics, Modifier)
+                }
             }
         }
     }
@@ -434,7 +441,7 @@ internal fun playerMetadataText(split: Boolean = false) = with(LocalDensity.curr
 @Composable
 private fun PortraitPlayerWithControls(
     model: CodaModel, track: Track?, page: NowPlayingPage, lyricList: LazyListState,
-    selectPage: (NowPlayingPage?) -> Unit, collapsed: Boolean, qualityMenu: Boolean,
+    selectPage: (NowPlayingPage?) -> Unit, collapsed: Boolean, hasLyrics: Boolean, qualityMenu: Boolean,
     onQualityMenuChange: (Boolean) -> Unit, tablet: Boolean, expanded: Boolean, close: () -> Unit,
     onControlPress: (Boolean) -> Unit, modifier: Modifier, openCollection: (CatalogEntry) -> Unit,
 ) {
@@ -444,12 +451,12 @@ private fun PortraitPlayerWithControls(
         val coverHeader = PlayerMetadataPlan(columns.controlsWidth, text.height, text.titleEm, track.actionCount)
         val panelHeader = PlayerMetadataPlan(columns.controlsWidth, text.height, text.titleEm, track.actionCount, hasArtwork = track != null)
         val plan = PortraitPlayerPlan(maxWidth, maxHeight, tablet, coverHeader.height)
-        val lyrics = page == NowPlayingPage.Lyrics && model.lyricsStore.forTrack(track).document?.lines?.isNotEmpty() == true
         Box(Modifier.padding(top = plan.top, bottom = plan.bottom).width(plan.artworkWidth).fillMaxHeight()) {
             PortraitPlayerContent(model, track, page, lyricList, selectPage,
-                plan, coverHeader, panelHeader, if (lyrics) plan.lyricInsets(collapsed) else LyricControlsInsets(),
-                lyrics, openCollection)
+                plan, coverHeader, panelHeader, if (hasLyrics) plan.lyricInsets(collapsed) else LyricControlsInsets(),
+                openCollection)
             FloatingPlaybackControls(model, page, selectPage, plan.controlsWidth, plan.metrics, allowsCover = true,
+                annotationSpace = plan.contentHeight - panelHeader.height - 16.dp - plan.metrics.overlayHeight,
                 collapsed, qualityMenu, onQualityMenuChange, onControlPress,
                 Modifier.align(Alignment.BottomCenter).width(plan.controlsWidth).fillMaxHeight())
         }
@@ -462,16 +469,16 @@ private fun PortraitPlayerContent(
     model: CodaModel, track: Track?, page: NowPlayingPage, lyricList: LazyListState,
     selectPage: (NowPlayingPage?) -> Unit, plan: PortraitPlayerPlan,
     coverHeader: PlayerMetadataPlan, panelHeader: PlayerMetadataPlan,
-    controls: LyricControlsInsets, hasLyrics: Boolean, openCollection: (CatalogEntry) -> Unit,
+    controls: LyricControlsInsets, openCollection: (CatalogEntry) -> Unit,
 ) {
-    val fade = CodaMotion.fade<Float>()
     AnimatedContent(
         targetState = page, modifier = Modifier.fillMaxSize(), contentKey = { it == NowPlayingPage.Cover },
-        transitionSpec = { (fadeIn(fade) togetherWith fadeOut(fade)).using(null) },
+        transitionSpec = { (EnterTransition.None togetherWith ExitTransition.None).using(null) },
         label = "Player cover and panels",
     ) { displayed ->
         val showingCover = displayed == NowPlayingPage.Cover
-        val semantics = if (displayed == page) Modifier else Modifier.clearAndSetSemantics {}
+        val semantics = if (displayed == page) Modifier else Modifier.inactivePage()
+        val heading = Modifier.playerPageHeading(transition, showingCover)
         CompositionLocalProvider(
             LocalPlayerEndpoint provides LocalPlayerEndpoint.current.takeIf { displayed == page },
             LocalCoverEndpoint provides LocalCoverEndpoint.current?.copy(
@@ -485,23 +492,18 @@ private fun PortraitPlayerContent(
                     Spacer(Modifier.height(20.dp))
                     PlayerTrackInfo(model, track, Modifier.width(plan.controlsWidth), coverHeader,
                         favoriteSelected = false, toggleFavoritePanel = { selectPage(NowPlayingPage.Favorite) },
-                        openCollection = openCollection)
+                        openCollection = openCollection, headingMotion = heading)
                     Spacer(Modifier.height(12.dp))
                     Spacer(Modifier.height(plan.metrics.overlayHeight))
                 } else {
                     PlayerTrackInfo(model, track, Modifier.width(plan.controlsWidth), panelHeader,
                         favoriteSelected = displayed == NowPlayingPage.Favorite,
                         toggleFavoritePanel = { selectPage(NowPlayingPage.Favorite) },
-                        openCollection = openCollection)
+                        openCollection = openCollection, headingMotion = heading)
                     Spacer(Modifier.height(if (plan.narrow) 8.dp else 16.dp))
-                    val reserved = when {
-                        displayed == NowPlayingPage.Lyrics && hasLyrics -> 0.dp
-                        displayed == NowPlayingPage.Lyrics -> plan.metrics.overlayHeight
-                        else -> plan.metrics.utilityHeight
-                    }
-                    PlayerContent(model, track, displayed, lyricList,
-                        { selectPage(null) },
-                        Modifier.width(plan.controlsWidth).weight(1f).padding(bottom = reserved), controls)
+                    PlayerContent(model, track, displayed, lyricList, { selectPage(null) },
+                        Modifier.width(plan.controlsWidth).weight(1f).playerPageBody(transition),
+                        controls, plan.metrics, active = displayed == page)
                 }
             }
         }
@@ -512,32 +514,44 @@ private fun PortraitPlayerContent(
 private fun PlayerContent(
     model: CodaModel, track: Track?, page: NowPlayingPage, lyricList: LazyListState,
     onCloseFavorite: () -> Unit, modifier: Modifier,
-    controls: LyricControlsInsets = LyricControlsInsets(),
+    controls: LyricControlsInsets = LyricControlsInsets(), metrics: PlayerControlMetrics? = null, active: Boolean = true,
 ) {
-    val fade = CodaMotion.fade<Float>()
+    val reduced = LocalReducedMotion.current
     val queueState = rememberSaveableStateHolder()
     AnimatedContent(page, modifier.fillMaxWidth().clipToBounds(), transitionSpec = {
-        (fadeIn(fade) togetherWith fadeOut(fade)).using(null)
+        if (reduced) (EnterTransition.None togetherWith ExitTransition.None).using(null)
+        else (fadeIn(tween(240, easing = CodaEaseInOut)) togetherWith
+            fadeOut(tween(240, easing = CodaEaseInOut))).using(null)
     }, label = "Player panel") { visible ->
-        when (visible) {
-            NowPlayingPage.Lyrics -> LyricsPanel(model, track, lyricList, controls)
-            NowPlayingPage.Comments -> SongCommentsColumn(model, track, active = visible == page)
-            NowPlayingPage.Queue -> queueState.SaveableStateProvider("queue") {
-                Column(Modifier.fillMaxSize()) {
-                    val queue by model.queueControls.state.collectAsState()
-                    if (LocalConfiguration.current.smallestScreenWidthDp < 600) {
-                        PhoneQueue(queue, model.queueControls, model.playing, model.sync)
-                    } else {
-                        Text("待播队列", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        Text("${queue.slots.size} 首歌曲", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                        Box(Modifier.weight(1f)) { QueuePanel(queue, model.queueControls, model.sync) }
+        // The outgoing list must keep its own viewport until it has faded out.
+        val bottom = when {
+            metrics == null -> 0.dp
+            visible != NowPlayingPage.Lyrics -> metrics.utilityHeight
+            controls.expanded > 0.dp -> 0.dp
+            else -> metrics.overlayHeight
+        }
+        val input = if (active && visible == page) Modifier else Modifier.inactivePage()
+        Box(Modifier.fillMaxSize().padding(bottom = bottom).then(input), propagateMinConstraints = true) {
+            when (visible) {
+                NowPlayingPage.Lyrics -> LyricsPanel(model, track, lyricList, controls)
+                NowPlayingPage.Comments -> SongCommentsColumn(model, track, active = active && visible == page)
+                NowPlayingPage.Queue -> queueState.SaveableStateProvider("queue") {
+                    Column(Modifier.fillMaxSize()) {
+                        val queue by model.queueControls.state.collectAsState()
+                        if (LocalConfiguration.current.smallestScreenWidthDp < 600) {
+                            PhoneQueue(queue, model.queueControls, model.playing, model.sync)
+                        } else {
+                            Text("待播队列", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            Text("${queue.slots.size} 首歌曲", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                            Box(Modifier.weight(1f)) { QueuePanel(queue, model.queueControls, model.sync) }
+                        }
                     }
                 }
+                NowPlayingPage.Favorite -> if (track != null) {
+                    key(track.id) { FavoritePanel(model, track, onCloseFavorite) }
+                }
+                NowPlayingPage.Cover -> Unit
             }
-            NowPlayingPage.Favorite -> if (track != null) {
-                key(track.id) { FavoritePanel(model, track, onCloseFavorite) }
-            }
-            NowPlayingPage.Cover -> Unit
         }
     }
 }
@@ -556,7 +570,7 @@ internal fun Track.albumDestination(): CatalogEntry? {
 private fun PlayerTrackInfo(
     model: CodaModel, track: Track?, modifier: Modifier, plan: PlayerMetadataPlan, favoriteSelected: Boolean,
     toggleFavoritePanel: () -> Unit, split: Boolean = false,
-    openCollection: ((CatalogEntry) -> Unit)? = null,
+    openCollection: ((CatalogEntry) -> Unit)? = null, metadataScale: Float = 1f, headingMotion: Modifier = Modifier,
 ) {
     Row(modifier.heightIn(min = plan.height), verticalAlignment = Alignment.CenterVertically) {
         if (track != null && plan.artworkSize > 0.dp) {
@@ -567,13 +581,13 @@ private fun PlayerTrackInfo(
                 12.dp, 768, continuous = true)
             Spacer(Modifier.width(plan.artworkGap))
         }
-        Column(Modifier.weight(1f).clipToBounds().testTag("immersiveTrackMetadata"),
+        Column(Modifier.weight(1f).then(headingMotion).clipToBounds().testTag("immersiveTrackMetadata"),
             verticalArrangement = Arrangement.spacedBy(if (split) 4.dp else 2.dp)) {
-            PlayerTrackText(model, track, split, openCollection)
+            PlayerTrackText(model, track, split, openCollection, metadataScale)
         }
         if (track != null) {
             Spacer(Modifier.width(plan.actionGap))
-            Row(horizontalArrangement = Arrangement.spacedBy(plan.actionGap)) {
+            Row(headingMotion, horizontalArrangement = Arrangement.spacedBy(plan.actionGap)) {
                 PlayerFavoriteButton(model, track, Color.White, favoriteSelected, toggleFavoritePanel)
                 PlayerTrackMenu(model, track, tint = Color.White.copy(alpha = .88f), openDestination = openCollection)
             }
@@ -582,9 +596,9 @@ private fun PlayerTrackInfo(
 }
 
 @Composable
-private fun PlayerTrackText(model: CodaModel, track: Track?, split: Boolean, openCollection: ((CatalogEntry) -> Unit)?) {
-    Text(track?.title ?: "未在播放", Modifier.playerElement(PlayerElement.Title), fontSize = if (split) 17.sp else 20.sp,
-        lineHeight = if (split) 22.sp else 25.sp, fontWeight = FontWeight.SemiBold,
+private fun PlayerTrackText(model: CodaModel, track: Track?, split: Boolean, openCollection: ((CatalogEntry) -> Unit)?, scale: Float) {
+    Text(track?.title ?: "未在播放", Modifier.playerElement(PlayerElement.Title), fontSize = if (split) 17.sp * scale else 20.sp,
+        lineHeight = if (split) 22.sp * scale else 25.sp, fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     if (track != null) {
         val artistLinks = rememberTrackDestinations(track).artists
@@ -612,7 +626,7 @@ private fun PlayerTrackText(model: CodaModel, track: Track?, split: Boolean, ope
                 }
             }
         }
-        if (subtitle.isNotEmpty()) Text(subtitle, Modifier.playerElement(PlayerElement.Artist), fontSize = if (split) 15.sp else 20.sp, lineHeight = if (split) 20.sp else 25.sp,
+        if (subtitle.isNotEmpty()) Text(subtitle, Modifier.playerElement(PlayerElement.Artist), fontSize = if (split) 15.sp * scale else 20.sp, lineHeight = if (split) 20.sp * scale else 25.sp,
             color = Color.White.copy(alpha = .62f), letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -627,8 +641,10 @@ internal fun Track.artistDestinations(): List<CatalogEntry> {
 }
 
 @Composable
-internal fun PlayerTrackMenu(model: CodaModel, track: Track, tint: Color = Color.White,
+internal fun PlayerTrackMenu(
+    model: CodaModel, track: Track, modifier: Modifier = Modifier, tint: Color = Color.White,
     openDestination: ((CatalogEntry) -> Unit)? = null, hasQualityBadge: Boolean = true,
+    playbackActions: (@Composable (() -> Unit) -> Unit)? = null,
 ) {
     var menu by remember(track.id) { mutableStateOf(false) }
     var similar by remember(track.id) { mutableStateOf(false) }
@@ -645,7 +661,7 @@ internal fun PlayerTrackMenu(model: CodaModel, track: Track, tint: Color = Color
     }
     var section by remember(track.id) { mutableStateOf(PlayerMenu.Actions) }
     Box {
-        PlayerButton(PlayerIcons.More, PlayerMenu.Actions.title, selected = menu, tint = tint) {
+        PlayerButton(PlayerIcons.More, PlayerMenu.Actions.title, modifier, selected = menu, tint = tint, glyph = if (hasQualityBadge) 21.dp else 16.5.dp) {
             section = PlayerMenu.Actions
             menu = true
         }
@@ -669,6 +685,7 @@ internal fun PlayerTrackMenu(model: CodaModel, track: Track, tint: Color = Color
             }
             when (section) {
                 PlayerMenu.Actions -> {
+                    playbackActions?.invoke { menu = false }
                     // The tablet dock has no quality badge of its own.
                     if (!hasQualityBadge && track.localUri == null && track.playbackProvider != null) {
                         CodaMenuItem("音源优选", icon = PlayerIcons.SourceSliders) {
@@ -679,6 +696,12 @@ internal fun PlayerTrackMenu(model: CodaModel, track: Track, tint: Color = Color
                     }
                     CodaMenuItem(if (lyricState.status == LyricStatus.Loading) "歌词来源（加载中…）" else PlayerMenu.LyricSource.title,
                         icon = PlayerIcons.Lyrics) { section = PlayerMenu.LyricSource }
+                    LocalDesktopLyrics.current?.let { desktop ->
+                        CodaMenuItem(stringResource(R.string.desktop_lyrics), icon = SettingsIcons.Lyrics, selected = desktop.enabled) {
+                            menu = false
+                            desktop.change(!desktop.enabled)
+                        }
+                    }
                     val recording = lyricState.recordingId
                     key(recording) {
                         val active = menu && recording != null && model.current?.id == track.id
@@ -770,21 +793,6 @@ internal fun PlayerTrackMenu(model: CodaModel, track: Track, tint: Color = Color
 }
 
 @Composable
-private fun PlayerPlaybackControls(
-    model: CodaModel, qualityMenu: Boolean, onQualityMenuChange: (Boolean) -> Unit, compact: Boolean, showVolume: Boolean,
-) {
-    Column(Modifier.fillMaxWidth()) {
-        PlayerScrubber(model, qualityMenu, onQualityMenuChange)
-        Spacer(Modifier.height(if (compact) 4.dp else 14.dp))
-        PlayerTransport(model, compact)
-        if (showVolume) {
-            Spacer(Modifier.height(if (compact) 0.dp else 16.dp))
-            PlayerVolume()
-        }
-    }
-}
-
-@Composable
 private fun PlayerUtilityBar(
     model: CodaModel, page: NowPlayingPage, select: (NowPlayingPage) -> Unit, allowsCover: Boolean,
     modifier: Modifier = Modifier, enabled: Boolean = true,
@@ -804,23 +812,6 @@ private fun PlayerUtilityBar(
 }
 
 @Composable
-private fun LyricAnnotationButtons(model: CodaModel, visible: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-        if (visible) {
-            val lines = model.lyricsStore.forTrack(model.current).document?.lines.orEmpty()
-            val hasRomanization = remember(lines) { lines.any { !it.romanization.isNullOrBlank() } }
-            val hasTranslation = remember(lines) { lines.any { !it.translation.isNullOrBlank() } }
-            if (hasRomanization) PlayerButton(PlayerIcons.Romanization, "罗马音", selected = model.showRomanization, enabled = enabled) {
-                model.changeLyricRomanization(!model.showRomanization)
-            }
-            if (hasTranslation) PlayerButton(PlayerIcons.Translation, "歌词翻译", selected = model.showTranslation, enabled = enabled) {
-                model.changeLyricTranslation(!model.showTranslation)
-            }
-        }
-    }
-}
-
-@Composable
 private fun PlayerScrubber(
     model: CodaModel, qualityMenu: Boolean, onQualityMenuChange: (Boolean) -> Unit,
     metrics: PlayerControlMetrics? = null, enabled: Boolean = true,
@@ -833,24 +824,12 @@ private fun PlayerScrubber(
 @Composable
 internal fun PlaybackProgress(
     model: CodaModel, modifier: Modifier = Modifier, tint: Color = Color.White,
-    rowHeight: Dp = 44.dp, docked: Boolean = false, enabled: Boolean = true,
+    rowHeight: Dp = 44.dp, docked: Boolean = false, enabled: Boolean = true, thickness: Dp = 5.dp,
     center: @Composable BoxScope.() -> Unit = {},
 ) {
     val track = model.current
     val trackId = track?.id
     val fallbackDuration = track?.duration ?: 0L
-    Box(modifier.fillMaxWidth().height(rowHeight)
-        .then(if (docked && track == null) Modifier.graphicsLayer { alpha = .4f } else Modifier)) {
-        // Give the rail priority over the badge's expanded accessibility target.
-        if (!docked) center()
-        PlaybackProgressTrackAndLabels(model, trackId, fallbackDuration, tint, docked, enabled)
-    }
-}
-
-@Composable
-private fun BoxScope.PlaybackProgressTrackAndLabels(
-    model: CodaModel, trackId: String?, fallbackDuration: Long, tint: Color, docked: Boolean, enabled: Boolean,
-) {
     val queue by model.queueControls.state.collectAsState()
     val slotId = queue.currentId
     val epoch = model.clock.epoch
@@ -864,27 +843,41 @@ private fun BoxScope.PlaybackProgressTrackAndLabels(
             if (clampedDuration > 0L) model.clock.position.coerceIn(0L, clampedDuration).toFloat() / clampedDuration else 0f
         }
     }
-    val slider: @Composable (Modifier) -> Unit = { rail ->
-        key(state) {
-            PlayerSlider(state, progress, "播放进度", 5.dp, enabled = enabled && trackId != null && duration > 0L,
-                tint = tint, height = 24.dp, modifier = rail, begin = { dragDuration = currentDuration }) { value ->
-                if (model.current?.id == trackId && model.queueControls.state.value.currentId == slotId) {
-                    model.seek(sliderTime(value, dragDuration), epoch)
-                }
-            }
+    val canSeek = enabled && trackId != null && duration > 0L
+    val begin = { dragDuration = currentDuration }
+    val commit: (Float) -> Unit = { value ->
+        if (model.current?.id == trackId && model.queueControls.state.value.currentId == slotId && model.clock.epoch == epoch) {
+            model.seek(sliderTime(value, dragDuration), epoch)
         }
     }
-    val labels: @Composable (Modifier) -> Unit = { labelModifier ->
-        PlaybackProgressLabels(model, state, duration, tint.copy(alpha = .55f), labelModifier)
-    }
+    val bounds = modifier.fillMaxWidth().height(rowHeight)
     if (docked) {
-        // Align the rail and the clock with the centers of the dock title and artist lines.
-        slider(Modifier.align(Alignment.Center).offset(y = (-9.5).dp))
-        labels(Modifier.align(Alignment.Center).offset(y = 10.5.dp))
+        val lift = androidx.compose.animation.core.animateFloatAsState(if (state.touching) 1f else 0f,
+            if (LocalReducedMotion.current) snap() else tween(145), label = "Dock scrub preview")
+        Box(bounds.dockSeek(state, canSeek, begin, commit)) {
+            Box(Modifier.align(Alignment.Center).fillMaxWidth().graphicsLayer { alpha = 1f - lift.value }, content = center)
+            if (canSeek) {
+                val showLabels by remember(state, lift) { derivedStateOf { state.touching || lift.value > 0f } }
+                if (showLabels) {
+                    PlaybackProgressLabels(model, state, duration, tint, Modifier.padding(horizontal = DockRailInset)
+                        .padding(top = 6.dp).graphicsLayer { alpha = lift.value })
+                }
+                PlayerSlider(state, progress, "播放进度", if (state.touching) 5.dp else 3.dp,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = DockRailInset)
+                        .graphicsLayer { translationY = 8.dp.toPx() - 16.dp.toPx() * lift.value },
+                    tint = tint, height = 24.dp, parentGesture = true, begin = begin, commit = commit)
+            }
+        }
     } else {
-        Column(Modifier.align(Alignment.Center).wrapContentHeight(unbounded = true).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            slider(Modifier)
-            labels(Modifier)
+        Box(bounds) {
+            // Give the rail priority over the badge's expanded accessibility target.
+            center()
+            Column(Modifier.align(Alignment.Center).wrapContentHeight(unbounded = true).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                PlayerSlider(state, progress, "播放进度", thickness, enabled = canSeek,
+                    tint = tint, height = 24.dp, begin = begin, commit = commit)
+                PlaybackProgressLabels(model, state, duration, tint.copy(alpha = .55f))
+            }
         }
     }
 }
@@ -914,41 +907,22 @@ private fun PlaybackProgressLabels(
 
 @Composable
 private fun PlayerTransport(
-    model: CodaModel, compact: Boolean, metrics: PlayerControlMetrics? = null, enabled: Boolean = true,
+    model: CodaModel, height: Dp, maxGlyphScale: Float = 1f, enabled: Boolean = true,
 ) = BoxWithConstraints(Modifier.fillMaxWidth()) {
-    val height = metrics?.transportHeight ?: if (compact) 54.dp else 76.dp
-    val glyphScale = if (metrics == null) 1f else minOf(1f, maxWidth / 280.dp)
+    val glyphScale = minOf(maxGlyphScale, maxWidth / 280.dp)
     Row(Modifier.fillMaxWidth().heightIn(min = height),
         horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        val cell = if (metrics == null) Modifier else Modifier.weight(1f).height(height)
+        val cell = Modifier.weight(1f).height(height)
         val fm = model.personalFmPlaying
         val trash = fm && model.current?.supportsDislike() == true
         PlayerButton(if (trash) SettingsIcons.Remove else PlayerIcons.Shuffle,
             if (trash) "不喜欢" else "随机播放",
             selected = model.shuffle && !fm, enabled = enabled && (!fm || trash),
-            modifier = cell, glyph = if (metrics == null) 21.dp else 17.dp * glyphScale,
+            modifier = cell, glyph = 17.dp * glyphScale,
             onClick = if (trash) model::trashRadioSong else model::toggleShuffle)
-        val skipGlyph = if (metrics == null) 32.dp else 28.dp * glyphScale
-        IconButton(onClick = model::previous, enabled = enabled && !fm, modifier = cell.playerElement(PlayerElement.Previous)) {
-            Icon(PlayerIcons.Previous, "上一首", Modifier.size(skipGlyph))
-        }
-        IconButton(onClick = model::togglePlay, enabled = enabled,
-            modifier = (if (metrics == null) Modifier.size(if (compact) 54.dp else 64.dp) else cell).playerElement(PlayerElement.Playback)) {
-            if (model.buffering) CircularProgressIndicator(Modifier.size(28.dp).semantics { contentDescription = "暂停" }, color = Color.White, strokeWidth = 2.5.dp)
-            else PlaybackGlyph(model.playbackRequested,
-                if (metrics != null) 40.dp * glyphScale else if (compact) 38.dp else 46.dp, LocalContentColor.current)
-        }
-        IconButton(onClick = model::next, enabled = enabled, modifier = cell.playerElement(PlayerElement.Next)) { Icon(PlayerIcons.Next, "下一首", Modifier.size(skipGlyph)) }
-        Box(cell, contentAlignment = Alignment.Center) {
-            PlayerButton(PlayerIcons.Repeat, when (model.repeatMode) {
-                Player.REPEAT_MODE_ONE -> "单曲循环"
-                Player.REPEAT_MODE_ALL -> "列表循环"
-                else -> "顺序播放"
-            }, selected = model.repeatMode != Player.REPEAT_MODE_OFF && !fm, enabled = enabled && !fm,
-                glyph = if (metrics == null) 21.dp else 17.dp * glyphScale, onClick = model::cycleRepeat)
-            if (model.repeatMode == Player.REPEAT_MODE_ONE) Text("1", fontSize = 9.sp)
-        }
+        TransportButtons(model, cell, enabled, 28.dp * glyphScale, 40.dp * glyphScale, compact = false)
+        RepeatButton(model, cell, enabled && !fm, 17.dp * glyphScale, compact = false)
     }
 }
 
-private fun Track.supportsDislike() = playbackProvider?.let { PluginHub.supports(it, "recommendations@1", "dislikeSong") } == true
+internal fun Track.supportsDislike() = playbackProvider?.let { PluginHub.supports(it, "recommendations@1", "dislikeSong") } == true

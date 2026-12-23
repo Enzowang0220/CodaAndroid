@@ -12,6 +12,7 @@ import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.exoplayer.source.SinglePeriodTimeline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Proxy
@@ -47,6 +48,16 @@ class PlaybackShuffleOrderTest {
         assertEquals(listOf("Current", "Next", "A", "C", "Tail 1", "Tail 2"),
             afterDeletion.playbackOrder(true).map(remaining::get))
         assertEquals(remaining.indices.toList(), afterDeletion.playbackOrder(false))
+    }
+
+    @Test
+    fun readyEventsReuseTheNativeOrderUntilAnActualShuffleChange() {
+        val original = listOf(3, 1, 0, 2)
+        val native = playlist(PlaybackShuffleOrder(original))
+        assertSame(original, native.playbackOrder(true, original))
+        assertEquals(original, native.playbackOrder(true, listOf(3, 1, 2, 0)))
+        assertEquals(original, native.playbackOrder(true, emptyList()))
+        assertEquals(original.indices.toList(), native.playbackOrder(false, original))
     }
 
     @Test

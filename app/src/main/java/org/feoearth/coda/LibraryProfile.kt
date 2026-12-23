@@ -24,7 +24,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -106,7 +105,6 @@ private fun PlatformLibraryProfile(
         sorting?.let { initial ->
             LibraryPlaylistOrderWindow(initial, { sorting = null }) { keys, reset ->
                 preferences.save(keys, reset)
-                sorting = null
             }
         }
     }
@@ -139,7 +137,7 @@ private fun PlatformLibraryProfile(
                 val width = maxWidth
                 LazyColumn(
                     state = scroll,
-                    contentPadding = PaddingValues(top = if (wide) 8.dp else 0.dp, bottom = bottom + 16.dp),
+                    contentPadding = PaddingValues(top = if (wide) TabletTopClearance + 16.dp else 0.dp, bottom = bottom + 16.dp),
                     verticalArrangement = Arrangement.spacedBy(if (merged && providers.isNotEmpty()) 10.dp else if (wide) 22.dp else 18.dp),
                 ) {
                     if (!wide) item(key = "profile title") {
@@ -382,7 +380,7 @@ private fun ProfileMore(
                     onPage(PhonePage.Collections, null)
                 }
             }
-            if (!wide) CodaMenuItem(stringResource(R.string.lr_title), icon = PlayerIcons.AutoMix) {
+            CodaMenuItem(stringResource(R.string.lr_title), icon = PlayerIcons.AutoMix) {
                 menu.dismiss()
                 onPage(PhonePage.Report, null)
             }
@@ -430,88 +428,41 @@ internal fun LibrarySectionPage(
         CatalogKind.Artists -> model.aggregateCollections.artists.map(CollectedItem::shown)
         else -> ordered.map { it.entry }
     }
-    val supportsFlow = wide && (page == PhonePage.SavedAlbums || page == PhonePage.CreatedPlaylists || page == PhonePage.SavedPlaylists) && entries.isNotEmpty()
-    var showsFlow by rememberSaveable(page) { mutableStateOf(false) }
-    val focusStore = LocalCoverFlowFocusStore.current
-    val focusKey = "section:aggregate:${page.name}"
-    val focusedId = if (page == PhonePage.SavedAlbums) focusStore.focusedAlbumId else focusStore.getByKey(focusKey)
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { CatalogBackBar(stringResource(R.string.nav_library), page.titleFor(platform ?: model.musicAccounts.baseProvider), back) }
-            if (supportsFlow) {
-                TextButton(
-                    onClick = { showsFlow = !showsFlow },
-                    modifier = Modifier.padding(end = 12.dp),
-                ) {
-                    Text(if (showsFlow) "网格" else "封面流")
-                }
-            }
-        }
-        if (supportsFlow && showsFlow) {
-            val playback = rememberCoverFlowPlayback(model)
-            val items = remember(entries, kind) {
-                if (kind == CatalogKind.Albums) CoverFlowItemBuilders.albums(entries)
-                else CoverFlowItemBuilders.playlists(entries)
-            }
-            CoverFlowView(
-                items = items,
-                initialId = focusedId,
-                playback = playback,
-                isPlaying = model.playbackRequested,
-                onFocus = { id ->
-                    if (page == PhonePage.SavedAlbums) focusStore.focusedAlbumId = id
-                    else focusStore.setByKey(focusKey, id)
-                },
-                onPlay = { playback.toggleOrPlay(it.target) },
-                onOpen = { item ->
-                    when (val target = item.target) {
-                        is CoverFlowTarget.Album -> onCollection(target.entry)
-                        is CoverFlowTarget.Playlist -> onCollection(target.entry)
-                        is CoverFlowTarget.TrackItem -> Unit
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = catalogInset(wide))
-                    .padding(top = 8.dp, bottom = bottom + 16.dp)
-                    .clip(ContinuousGlassShape(24.dp)),
-            )
-        } else {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val width = maxWidth
-                LazyColumn(contentPadding = PaddingValues(top = 16.dp, bottom = bottom + 16.dp)) {
-                    if (entries.isEmpty()) item {
-                        Box(
-                            Modifier.fillMaxWidth().heightIn(min = 300.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (kind != null) {
-                                FeedStatus(model.aggregateCollections.isLoading, model.aggregateCollections.failures.isNotEmpty(), "暂无内容") {
-                                    model.aggregateCollections.refresh(force = true)
-                                }
-                            } else {
-                                val states = targets.map(model::profilePlaylistStatus)
-                                FeedStatus(states.any { it?.startsWith("正在") == true },
-                                    states.any { it?.contains("失败") == true }, "暂无歌单") {
-                                    targets.forEach {
-                                        model.refreshProviderAccount(it)
-                                    }
+        CatalogBackBar(stringResource(R.string.nav_library), page.titleFor(platform ?: model.musicAccounts.baseProvider), back)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val width = maxWidth
+            LazyColumn(contentPadding = PaddingValues(top = 16.dp, bottom = bottom + 16.dp)) {
+                if (entries.isEmpty()) item {
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 300.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (kind != null) {
+                            FeedStatus(model.aggregateCollections.isLoading, model.aggregateCollections.failures.isNotEmpty(), "暂无内容") {
+                                model.aggregateCollections.refresh(force = true)
+                            }
+                        } else {
+                            val states = targets.map(model::profilePlaylistStatus)
+                            FeedStatus(states.any { it?.startsWith("正在") == true },
+                                states.any { it?.contains("失败") == true }, "暂无歌单") {
+                                targets.forEach {
+                                    model.refreshProviderAccount(it)
                                 }
                             }
                         }
                     }
-                    if (kind == null) libraryPlaylistGrid(ordered, width, catalogInset(wide), model, onCollection)
-                    else catalogGrid(
-                        entries,
-                        width,
-                        catalogInset(wide),
-                        onCollection,
-                        artistSize = if (wide) 100.dp else 80.dp,
-
-                        subtitle = ::profileCoverSubtitle,
-                    )
                 }
+                if (kind == null) libraryPlaylistGrid(ordered, width, catalogInset(wide), model, onCollection)
+                else catalogGrid(
+                    entries,
+                    width,
+                    catalogInset(wide),
+                    onCollection,
+                    artistSize = if (wide) 100.dp else 80.dp,
+
+                    subtitle = ::profileCoverSubtitle,
+                )
             }
         }
     }
@@ -523,6 +474,7 @@ internal fun LibraryCollections(
     model: CodaModel,
     bottom: Dp,
     wide: Boolean,
+    selection: CollectionsSelection,
     showBack: Boolean,
     back: () -> Unit,
     open: (CatalogEntry) -> Unit,
@@ -534,11 +486,10 @@ internal fun LibraryCollections(
     }
     val hasLibrary = providers.isNotEmpty()
     val kinds = listOf(CatalogKind.Albums, CatalogKind.Artists)
-    var kind by rememberSaveable { mutableStateOf(CatalogKind.Albums) }
-    var selectedPlatform by rememberSaveable { mutableStateOf<MusicProvider?>(null) }
-    if (selectedPlatform != null && selectedPlatform !in providers) selectedPlatform = null
+    val kind = selection.kind
+    val selectedPlatform = selection.provider?.takeIf { it in providers }
+    LaunchedEffect(providers) { if (selection.provider !in providers) selection.provider = null }
 
-    var showsFlow by rememberSaveable { mutableStateOf(false) }
     val focusStore = LocalCoverFlowFocusStore.current
     val wallScroll = rememberLazyListState()
 
@@ -561,70 +512,38 @@ internal fun LibraryCollections(
             wide || query.isEmpty() || it.title.contains(query, true) || it.subtitle.contains(query, true)
         }
     }
-    val canShowFlow = wide && kind == CatalogKind.Albums && filteredAlbums.isNotEmpty()
-    val albumFlowItems = remember(filteredAlbums, selectedPlatform) {
-        CoverFlowItemBuilders.collectedAlbums(filteredAlbums, selectedPlatform)
-    }
-
-    LaunchedEffect(showsFlow, wide, kind, albumFlowItems) {
-        if ((!showsFlow || !wide) && kind == CatalogKind.Albums && albumFlowItems.isNotEmpty()) {
-            val focused = focusStore.focusedAlbumId ?: return@LaunchedEffect
-            val idx = albumFlowItems.indexOfFirst { it.id == focused }
-            if (idx >= 0) {
-                val columns = if (wide) 4 else 2
-                val targetRow = 1 + idx / columns
-                wallScroll.scrollToItem(targetRow)
-            }
-        }
-    }
-
+    val showingFlow = LocalCoverFlowPresented.current
     Column(Modifier.fillMaxSize()) {
         if (showBack) CatalogBackBar(stringResource(R.string.nav_library), PhonePage.Collections.title, back)
         if (!hasLibrary) {
             CenterMessage {
-                Text("启用支持收藏的音乐平台后查看我的收藏")
-                TextButton(onClick = onManageAccounts) { Text(stringResource(R.string.nav_accounts)) }
+                CollectionEmptyState(kind, "启用支持收藏的音乐平台后查看我的收藏")
+                CodaAction(onManageAccounts, prominent = true) { Text(stringResource(R.string.nav_accounts)) }
             }
-        } else if (canShowFlow && showsFlow) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = catalogInset(wide), vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                CodaSegmentedControl(kinds.map { it.label }, kinds.indexOf(kind), "收藏类型",
-                    Modifier.widthIn(max = 240.dp).weight(1f, fill = false)) { kind = kinds[it] }
-                CodaAction(onClick = { showsFlow = false }) { Text("专辑墙") }
-            }
-            if (providers.size > 1) {
-                CollectionPlatformFilterRow(providers, selectedPlatform, catalogInset(wide)) {
-                    selectedPlatform = it
-                }
-            }
-            val playback = rememberCoverFlowPlayback(model)
-            CoverFlowView(
-                items = albumFlowItems,
-                initialId = focusStore.focusedAlbumId,
-                playback = playback,
-                isPlaying = model.playbackRequested,
-                onFocus = { focusStore.focusedAlbumId = it },
-                onPlay = { playback.toggleOrPlay(it.target) },
-                onOpen = { item ->
-                    if (item.target is CoverFlowTarget.Album) open(item.target.entry)
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = catalogInset(wide))
-                    .padding(bottom = bottom + 16.dp)
-                    .clip(ContinuousGlassShape(24.dp)),
-            )
         } else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val width = maxWidth
+            val cardWidth = if (wide && kind == CatalogKind.Artists) 140.dp else CatalogCoverSize
+            LaunchedEffect(wide, showingFlow, kind, filteredAlbums, width) {
+                if (showingFlow || kind != CatalogKind.Albums) return@LaunchedEffect
+                val focused = focusStore.focusedAlbumId ?: return@LaunchedEffect
+                val index = filteredAlbums.indexOfFirst { it.id == focused }
+                if (index >= 0) {
+                    val firstRow = 1 + (if (providers.size > 1) 1 else 0)
+                    val columns = catalogColumnCount(width, catalogInset(wide), cardWidth)
+                    wallScroll.scrollToItem(firstRow + index / columns)
+                }
+            }
             LazyColumn(Modifier.imePadding(), state = wallScroll, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
-                item(key = "collections header") {
-                    if (!wide) SearchField(search, { search = it }, "搜索收藏的专辑或歌手", { focus.clearFocus() },
+                if (wide) item(key = "collections header") {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = catalogInset(true), vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        CodaSegmentedControl(kinds.map { it.label }, kinds.indexOf(kind), "收藏类型",
+                            Modifier.width(220.dp)) { selection.kind = kinds[it] }
+                        Spacer(Modifier.weight(1f))
+                        MutedText(if (kind == CatalogKind.Albums) "${filteredAlbums.size} 张专辑" else "${filteredArtists.size} 位歌手")
+                    }
+                } else item(key = "collections header") {
+                    SearchField(search, { search = it }, "搜索收藏的专辑或歌手", { focus.clearFocus() },
                         Modifier.padding(horizontal = catalogInset(false)), capsule = true, cancellable = true)
                     val cover = Track(
                         "saved-collections",
@@ -637,7 +556,6 @@ internal fun LibraryCollections(
                         if (!wide && search.isNotBlank()) "找到 ${displayEntries.size} 项"
                         else "${filteredAlbums.size} 张专辑 · ${filteredArtists.size} 位歌手",
                         width,
-                        wide,
                         circularArtwork = false,
                         showsAvatar = false,
                     ) {
@@ -646,17 +564,14 @@ internal fun LibraryCollections(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             CodaSegmentedControl(kinds.map { it.label }, kinds.indexOf(kind), "收藏类型",
-                                Modifier.widthIn(max = 240.dp).weight(1f, fill = false)) { kind = kinds[it] }
-                            if (canShowFlow) {
-                                CodaAction(onClick = { showsFlow = true }) { Text("封面流") }
-                            }
+                                Modifier.widthIn(max = 240.dp).weight(1f, fill = false)) { selection.kind = kinds[it] }
                         }
                     }
                 }
                 if (providers.size > 1) {
                     item(key = "collections platform filter") {
                         CollectionPlatformFilterRow(providers, selectedPlatform, catalogInset(wide)) {
-                            selectedPlatform = it
+                            selection.provider = it
                         }
                     }
                 }
@@ -686,15 +601,13 @@ internal fun LibraryCollections(
                             Modifier.fillMaxWidth().heightIn(min = if (displayEntries.isEmpty()) 200.dp else 0.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            FeedStatus(
-                                model.aggregateCollections.isLoading && displayEntries.isEmpty(),
-                                false,
-                                if (displayEntries.isNotEmpty()) ""
-                                else if (!wide && search.isNotBlank()) "没有匹配的收藏"
-                                else if (kind == CatalogKind.Albums) "还没有收藏专辑"
-                                else "还没有关注歌手",
-                            ) {
-                                model.aggregateCollections.refresh(force = true)
+                            if (displayEntries.isEmpty()) {
+                                if (model.aggregateCollections.isLoading) FavoriteLoading()
+                                else CollectionEmptyState(kind, when {
+                                    !wide && search.isNotBlank() -> "没有匹配的收藏"
+                                    kind == CatalogKind.Albums -> "还没有收藏专辑"
+                                    else -> "还没有关注歌手"
+                                })
                             }
                         }
                     }
@@ -704,11 +617,30 @@ internal fun LibraryCollections(
                     width,
                     catalogInset(wide),
                     open,
-                    artistSize = if (wide) 100.dp else 80.dp,
-                    subtitle = ::profileCoverSubtitle,
+                    minimumCardWidth = cardWidth,
+                    animateChanges = !showingFlow,
+                    card = { entry, modifier ->
+                        if (entry.kind == CatalogKind.Artists) {
+                            Box(modifier, contentAlignment = Alignment.TopCenter) {
+                                CatalogCoverCard(entry, Modifier.width(if (wide) 100.dp else 80.dp), open, homeStyle = true)
+                            }
+                        } else CatalogCoverCard(entry, modifier, open, profileCoverSubtitle(entry),
+                            homeStyle = true, coverRadius = if (wide) CatalogCoverRadius else 16.dp)
+                    },
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun CollectionEmptyState(kind: CatalogKind, title: String) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(if (kind == CatalogKind.Artists) PlayerIcons.Artist else PlayerIcons.AlbumList, null,
+            Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .68f))
+        Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
@@ -765,7 +697,8 @@ private fun LibrarySectionTitle(
     ) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
-                Modifier.weight(1f, fill = false).clickable(role = Role.Button, onClick = onOpen),
+                Modifier.weight(1f, fill = false).clickable(null, pressIndication(PressFeedback.Header),
+                    role = Role.Button, onClick = onOpen),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -846,7 +779,7 @@ internal fun AggregateLikedSongs(
                 MutedText("登录音乐平台后，可在这里查看各平台的红心歌曲")
                 TextButton(onClick = onManageAccounts) { Text(stringResource(R.string.nav_accounts)) }
             }
-        } else if (!wide) {
+        } else {
             val owner = "liked:${selected?.sourceId ?: "all"}"
             val title = PhonePage.LikedSongs.title
             val cover = Track(owner, title, shown.joinToString(" · ") { it.provider.label },
@@ -857,57 +790,11 @@ internal fun AggregateLikedSongs(
                     SongCollectionPanel(model, tracks, cover, "${tracks.size} 首歌曲", "在喜欢的音乐中搜索",
                         bottom, loading, errors.isNotEmpty(), refresh, empty = "还没有喜欢的歌曲",
                         addedTimes = merged.addedTimes, filters = {
-                            if (lists.size > 1) CollectionPlatformFilterRow(lists.map { it.provider }, selected, catalogInset(false)) {
+                            if (lists.size > 1) CollectionPlatformFilterRow(lists.map { it.provider }, selected, if (wide) 0.dp else catalogInset(false)) {
                                 selected = it
                             }
                         }) { visibleTracks, order, change ->
                         SongGroupActions(model, title, owner, tracks, visibleTracks, order, change, merged.addedTimes.isNotEmpty())
-                    }
-                }
-            }
-        } else {
-            if (lists.size > 1) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = catalogInset(wide)),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item(key = "all") {
-                        CodaFilter(selected = selected == null, onClick = { selected = null }, label = { Text("全部平台") })
-                    }
-                    items(lists, key = CatalogEntry::searchKey) { entry ->
-                        CodaFilter(
-                            selected = selected == entry.provider,
-                            onClick = { selected = entry.provider },
-                            leadingIcon = { Icon(PlatformMarks[entry.provider], null, Modifier.size(16.dp)) },
-                            label = { Text(entry.provider.label) },
-                        )
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = catalogInset(wide), vertical = 8.dp), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { model.play(tracks, 0) }, enabled = tracks.isNotEmpty()) { Text("播放全部") }
-            }
-            PullToRefreshBox(isRefreshing = loading && tracks.isNotEmpty(), onRefresh = refresh, modifier = Modifier.weight(1f)) {
-                LazyColumn(contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
-                    if (tracks.isEmpty()) item {
-                        Box(Modifier.fillMaxWidth().heightIn(min = 300.dp), contentAlignment = Alignment.Center) {
-                            when {
-                                loading -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                                errors.isNotEmpty() -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(errors.joinToString("\n"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    TextButton(onClick = refresh) { Text("重试") }
-                                }
-                                else -> MutedText("还没有喜欢的歌曲")
-                            }
-                        }
-                    } else {
-                        if (errors.isNotEmpty()) item {
-                            LibraryStatusLine(errors.joinToString("\n"), catalogInset(wide), refresh)
-                        }
-                        val trackKeys = stableLazyKeys(tracks.map { "track:${it.id}" })
-                        itemsIndexed(tracks, key = { index, _ -> trackKeys[index] }) { index, track ->
-                            TrackRow(track, model, play = { model.play(tracks, index) }, libraryStyle = true)
-                        }
                     }
                 }
             }

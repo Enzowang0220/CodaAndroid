@@ -24,12 +24,27 @@ class AndroidSourceNetworksTest {
         javaClass.getMethod("setInterfaceName", String::class.java).invoke(this, "tun0")
     }
 
-    private fun LinkProperties.route(prefix: String, type: Int = 1) {
+    private fun LinkProperties.route(prefix: String, type: Int = 1, gateway: String = "0.0.0.0") {
         val subnet = IpPrefix::class.java.getConstructor(InetAddress::class.java, Int::class.javaPrimitiveType)
             .newInstance(InetAddress.getByName(prefix.substringBefore('/')), prefix.substringAfter('/').toInt())
         val route = RouteInfo::class.java.getConstructor(IpPrefix::class.java, InetAddress::class.java,
-            String::class.java, Int::class.javaPrimitiveType).newInstance(subnet, InetAddress.getByName("0.0.0.0"), "tun0", type)
+            String::class.java, Int::class.javaPrimitiveType).newInstance(subnet, InetAddress.getByName(gateway), "tun0", type)
         javaClass.getMethod("addRoute", RouteInfo::class.java).invoke(this, route)
+    }
+
+    @Test fun transparentRoutingRequiresADefaultGatewayAndRejectsMoreSpecificRoutes() {
+        val fake = InetAddress.getByName("198.18.2.3")
+        val onLink = properties().apply { route("0.0.0.0/0") }
+        assertNull(AndroidSourceNetworks.defaultGateway(onLink))
+        assertFalse(AndroidSourceNetworks.carries(onLink, fake, viaGateway = true))
+        val link = properties().apply { route("0.0.0.0/0", gateway = "192.168.1.1") }
+        assertEquals(InetAddress.getByName("192.168.1.1"), AndroidSourceNetworks.defaultGateway(link))
+        assertTrue(AndroidSourceNetworks.carries(link, fake, viaGateway = true))
+        link.route("198.18.0.0/15")
+        assertFalse(AndroidSourceNetworks.carries(link, fake, viaGateway = true))
+        assertTrue(AndroidSourceNetworks.carries(link, fake))
+        val invalid = properties().apply { route("0.0.0.0/0", gateway = "198.19.0.1") }
+        assertNull(AndroidSourceNetworks.defaultGateway(invalid))
     }
 
     @Test fun requireCoverageAndRespectMoreSpecificExclusions() {

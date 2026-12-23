@@ -41,9 +41,14 @@ data class Track(
             if (aliases.isNotEmpty()) put("aliases", JSONArray(aliases))
             put("isrc", isrc).put("localFilename", localFilename)
             if (qualityHashes.isNotEmpty()) put("qualityHashes", JSONObject(qualityHashes))
-            if (artists.isNotEmpty()) put("artistLinks", JSONArray(artists.map {
-                JSONObject().put("name", it.name).put("id", it.id).put("mid", it.mid).put("aliases", JSONArray(it.aliases))
-            }))
+            if (artists.isNotEmpty()) {
+                val links = JSONArray()
+                for (artist in artists) {
+                    links.put(JSONObject().put("name", artist.name).put("id", artist.id)
+                        .put("mid", artist.mid).put("aliases", JSONArray(artist.aliases)))
+                }
+                put("artistLinks", links)
+            }
         }
 
     companion object {
@@ -56,9 +61,7 @@ data class Track(
             json.optJSONObject("qualityHashes")?.let { hashes ->
                 hashes.keys().asSequence().mapNotNull { key -> hashes.stringOrNull(key)?.let { key to it } }.toMap()
             }.orEmpty(),
-            json.optJSONArray("artistLinks").objects().mapNotNull { item ->
-                item.displayText("name")?.let { TrackArtist(it, item.optLong("id"), item.stringOrNull("mid"), item.optJSONArray("aliases").lyricNames()) }
-            },
+            json.optJSONArray("artistLinks").trackArtists(),
             json.stringOrNull("albumMid"), json.optJSONArray("aliases").lyricNames(),
             json.stringOrNull("isrc"), json.stringOrNull("localFilename"), json.optBoolean("privateCloud"),
             json.stringOrNull("cloudAccount"),
@@ -71,8 +74,19 @@ data class Track(
 
 data class TrackArtist(val name: String, val id: Long = 0, val mid: String? = null, val aliases: List<String> = emptyList())
 
+private fun JSONArray?.trackArtists(): List<TrackArtist> {
+    if (this == null || length() == 0) return emptyList()
+    val artists = ArrayList<TrackArtist>(length())
+    for (i in 0 until length()) {
+        val item = optJSONObject(i) ?: continue
+        val name = item.displayText("name") ?: continue
+        artists.add(TrackArtist(name, item.optLong("id"), item.stringOrNull("mid"), item.optJSONArray("aliases").lyricNames()))
+    }
+    return artists
+}
+
 internal fun JSONArray?.lyricNames(): List<String> =
-    if (this == null) emptyList() else (0 until minOf(length(), 30)).mapNotNull {
+    if (this == null || length() == 0) emptyList() else (0 until minOf(length(), 30)).mapNotNull {
         (opt(it) as? String).safeDisplayText()
     }
 

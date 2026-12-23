@@ -173,7 +173,6 @@ internal fun SongCollectionPanel(
     model: CodaModel, tracks: List<Track>, cover: Track?, metadata: String, placeholder: String,
     bottom: Dp, loading: Boolean, failed: Boolean, retry: () -> Unit,
     avatar: String? = null, showAvatar: Boolean = false, empty: String = stringResource(R.string.nav_no_tracks),
-    coverFlowTracks: MutableState<List<Track>?>? = null,
     addedTimes: List<Long> = emptyList(), source: Long = 0, ranks: Map<String, ChartRank> = emptyMap(),
     remove: ((Track) -> Unit)? = null, removeLabel: String = "从歌单移除",
     showProvider: Boolean = false, emptyContent: (@Composable () -> Unit)? = null,
@@ -184,14 +183,28 @@ internal fun SongCollectionPanel(
     val filtering = list.query.isNotBlank()
     val pending = tracks.isEmpty() && loading
     val visible = list.tracks
-    // Hand the same list reference to the active landscape window, without sorting again.
-    if (coverFlowTracks != null) SideEffect { coverFlowTracks.value = visible }
-    val inset = catalogInset(false)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val width = maxWidth
+    LocalCoverFlowSongs.current?.PublishTracks(visible, loading)
+    val wide = LocalWideBrowse.current
+    val inset = catalogInset(wide)
+    CollectionPanes(bottom, search = {
+        SearchField(list.query, list.search, placeholder, list.finish, Modifier.fillMaxWidth(),
+            height = 44.dp, capsule = true, enabled = !pending, cancellable = true)
+    }, header = { size ->
+        filters()
+        if (pending) {
+            SkeletonBlock(Modifier.size(size))
+        } else if (cover != null) {
+            TabletDetailHeader(cover, metadata, size, avatar = avatar, showsAvatar = showAvatar) {
+                actions(visible, list.order, list.sort)
+            }
+        } else {
+            MutedText(metadata)
+            actions(visible, list.order, list.sort)
+        }
+    }) { width ->
         LazyColumn(Modifier.fillMaxSize().imePadding(), state = list.viewport,
-            contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
-            item(key = "collection header") {
+            contentPadding = PaddingValues(top = if (wide) 16.dp else 0.dp, bottom = bottom + 16.dp)) {
+            if (!wide) item(key = "collection header") {
                 Column {
                     SearchField(list.query, list.search, placeholder, list.finish, Modifier.padding(horizontal = inset).padding(top = 8.dp),
                         capsule = true, enabled = !pending, cancellable = true)
@@ -204,7 +217,7 @@ internal fun SongCollectionPanel(
                         }
                     } else if (pending) CollectionSkeleton(width)
                     else {
-                        CoverDetailHero(cover, metadata, width, false, circularArtwork = false, showsAvatar = showAvatar,
+                        CoverDetailHero(cover, metadata, width, circularArtwork = false, showsAvatar = showAvatar,
                             avatar = avatar) {
                             actions(visible, list.order, list.sort)
                         }
@@ -229,7 +242,7 @@ internal fun SongCollectionPanel(
                         }
                     }
                 }
-                if (visible.isNotEmpty()) catalogTrackList(visible, model, width, false, remove = remove, ranks = ranks,
+                if (visible.isNotEmpty()) catalogTrackList(visible, model, width, wide, remove = remove, ranks = ranks,
                     source = source, removeLabel = removeLabel, showProvider = showProvider)
                 if (!filtering && !list.updating) footer()
             }

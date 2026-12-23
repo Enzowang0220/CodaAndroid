@@ -8,10 +8,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,6 +66,90 @@ class ListeningQueueContinuationTest {
             service.destroy()
         }
         assertNull(PlayerQueue.listening.activeMode)
+    }
+
+    @Test fun repeatedTapWhileBindingKeepsTheOriginalSceneRequest() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val waiting = CompletableDeferred<Boolean>()
+        val feed = ListeningQueueContinuation()
+        val session = ListeningFeedSession(MusicProvider.Qishui, { true }) { state, _, _ ->
+            ListeningFeedPage(first, state)
+        }
+        var bindings = 0
+        val played = mutableListOf<Int>()
+        try {
+            repeat(2) { request ->
+                feed.start(scope, mode, session, ready = { bindings++; waiting.await() }) {
+                    played.add(request)
+                    emptySet()
+                }
+            }
+            assertEquals(1, bindings)
+            assertTrue(waiting.complete(true))
+            idleUntil { scope.coroutineContext.job.children.none() }
+            assertEquals(listOf(0), played)
+            assertEquals("default", feed.activeMode)
+            assertNull(feed.pendingMode)
+        } finally {
+            waiting.cancel()
+            scope.cancel()
+        }
+    }
+
+    @Test fun supersededFeedDoesNotFetchAfterTheControllerConnects() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val waiting = CompletableDeferred<Boolean>()
+        val fetched = AtomicBoolean()
+        val feed = ListeningQueueContinuation()
+        val session = ListeningFeedSession(MusicProvider.Qishui, { true }) { state, _, _ ->
+            fetched.set(true)
+            ListeningFeedPage(first, state)
+        }
+        try {
+            feed.start(scope, mode, session, ready = { waiting.await() }) { error("unexpected queue") }
+            assertEquals("default", feed.pendingMode)
+            feed.cancelSelection()
+            assertTrue(waiting.complete(true))
+            idleUntil { scope.coroutineContext.job.children.none() }
+            assertFalse(fetched.get())
+            assertNull(feed.pendingMode)
+            assertNull(feed.activeMode)
+        } finally {
+            waiting.cancel()
+            scope.cancel()
+        }
+    }
+
+    @Test fun cancellingANewSelectionPreservesThePlayingFeedAndItsNextPage() {
+        val active = ListeningFeedSession(MusicProvider.Qishui, { true }) { state, _, _ ->
+            ListeningFeedPage(if (state.count == 0) first else listOf(track(6)),
+                state.copy(count = state.count + 1, more = state.count == 0))
+        }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pending = ListeningFeedSession(MusicProvider.Qishui, { true }) { state, _, _ ->
+            entered.countDown()
+            check(release.await(8, TimeUnit.SECONDS))
+            ListeningFeedPage(listOf(track(100)), state)
+        }
+        withFeed(active) { player ->
+            val screen = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            try {
+                PlayerQueue.listening.start(screen, mode, pending) { error("cancelled feed replaced the queue") }
+                idleUntil { entered.count == 0L }
+                PlayerQueue.listening.cancelSelection()
+                release.countDown()
+                assertNull(PlayerQueue.listening.pendingMode)
+                assertEquals("default", PlayerQueue.listening.activeMode)
+                player.playWhenReady = true
+                player.seekTo(4, 0)
+                idleUntil { player.mediaItemCount == 6 }
+                assertEquals(track(6).id, player.getMediaItemAt(5).track()?.id)
+            } finally {
+                release.countDown()
+                screen.cancel()
+            }
+        }
     }
 
     @Test fun transientFailureRetriesTheSamePageAndAnAccountChangeRetiresTheFeed() {

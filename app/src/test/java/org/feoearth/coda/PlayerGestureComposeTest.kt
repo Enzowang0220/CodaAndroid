@@ -4,8 +4,6 @@ package org.feoearth.coda
 import android.app.Application
 import android.os.Looper
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
@@ -15,7 +13,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Test
@@ -30,49 +27,35 @@ import java.util.concurrent.TimeUnit
 class PlayerGestureComposeTest : CodaSettingsComposeFixture() {
     @Test
     @Config(qualifiers = "w900dp-h720dp-land-mdpi")
-    fun interruptSidebarAndRevisitTabsWithoutShowingThePreviousPageOrJumpingToTheDestination() {
+    fun resizingWhileSwitchingTabsPreservesEachPageAndHidesItsNeighbours() {
         var tab by mutableStateOf(PhoneTab.Home)
-        var position: () -> Int? = { null }
+        var width by mutableStateOf(900)
         val mounted = mutableSetOf<PhoneTab>()
+        val creations = mutableMapOf<PhoneTab, Int>()
         render(true, content = {
-            CompositionLocalProvider(LocalReducedMotion provides false) {
-                val list = rememberLazyListState()
-                val move = rememberSidebarIndicator(list, tab.name)
-                SideEffect { position = { move.top(list) } }
-                Row {
-                    LazyColumn(Modifier.width(200.dp), state = list, contentPadding = PaddingValues(top = 4.dp)) {
-                        PhoneTab.entries.forEach { entry ->
-                            item(key = entry.name) { Text(entry.name, Modifier.height(56.dp)) }
-                        }
-                    }
-                    RetainedPhoneTabs(tab, Modifier.weight(1f), settings = null, slide = false) { page, visible ->
-                        SideEffect { if (visible) mounted.add(page) else mounted.remove(page) }
-                        Text("Page " + page.name)
-                    }
+            val layout = rememberBrowseLayout(width.dp, 720.dp, width.dp)
+            RetainedPhoneTabs(tab, Modifier.width(width.dp).fillMaxHeight(), settings = null, slide = false) { page, visible ->
+                DisposableEffect(page) {
+                    creations[page] = (creations[page] ?: 0) + 1
+                    onDispose { mounted.remove(page) }
                 }
+                SideEffect { if (visible) mounted.add(page) else mounted.remove(page) }
+                Text("Page $page $layout")
             }
         }) {
-            awaitLabel("Page Home") { position() != null }
-            fun sample(): Int {
-                Snapshot.sendApplyNotifications()
-                shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS)
-                (getChildAt(0) as RootForTest).measureAndLayoutForTest()
-                assertEquals(setOf(tab), mounted)
-                assertTrue(nodes().any { "Page " + tab.name in it.labels })
-                return requireNotNull(position())
-            }
-            assertEquals(4, sample())
+            awaitLabel("Page Home WideTablet")
             tab = PhoneTab.Library
-            val forward = List(8) { sample() }
-            assertTrue("initial jump $forward", forward.first() < 16)
-            assertTrue("no spring $forward", forward.last() in 10..115)
-            assertTrue(forward.zipWithNext().all { (a, b) -> b >= a })
+            awaitLabel("Page Library WideTablet")
+            width = 730
+            awaitLabel("Page Library CompactTablet")
             tab = PhoneTab.Home
-            val reverse = List(42) { sample() }
-            assertTrue("interrupted $forward $reverse", kotlin.math.abs(reverse.first() - forward.last()) < 24)
-            assertEquals(4, reverse.last())
-            tab = PhoneTab.Explore
-            assertEquals(60, List(42) { sample() }.last())
+            awaitLabel("Page Home CompactTablet")
+            width = 790
+            tab = PhoneTab.Library
+            awaitLabel("Page Library WideTablet")
+            assertEquals(setOf(tab), mounted)
+            assertEquals(mapOf(PhoneTab.Home to 1, PhoneTab.Library to 1), creations)
+            assertTrue(nodes().none { node -> node.labels.any { it.contains("Page Home") } })
         }
     }
 

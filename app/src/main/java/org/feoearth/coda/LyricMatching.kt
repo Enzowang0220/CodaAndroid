@@ -87,6 +87,14 @@ internal class LyricTitle private constructor(raw: String, @Suppress("UNUSED_PAR
         }
     }
 
+    /** Compare a single candidate without constructing a set for every song pair. */
+    fun hasName(name: String, aliases: List<String>): Boolean {
+        if (name.isEmpty()) return false
+        if (base == name || name in annotations) return true
+        for (i in aliases.indices) if (of(aliases[i]).base == name) return true
+        return false
+    }
+
     fun names(aliases: List<String> = emptyList()): Set<String> {
         if (annotations.isEmpty() && aliases.isEmpty()) {
             return if (base.isEmpty()) emptySet() else setOf(base)
@@ -102,7 +110,7 @@ internal class LyricTitle private constructor(raw: String, @Suppress("UNUSED_PAR
     }
 
     companion object {
-        private val cache = FastLruCache<String, LyricTitle>(1024)
+        private val cache = FastLruCache<String, LyricTitle>(1024, clearOnLowMemory = true)
 
         fun of(raw: String): LyricTitle {
             if (raw.length <= 200) {
@@ -183,8 +191,15 @@ internal object LyricMatching {
     }
 
     fun artists(track: Track): List<TrackArtist> = track.artists.ifEmpty {
-        artistListSeparator.split(track.artist).map(String::trim).filter { it.isNotEmpty() && it != "本地文件" &&
-            it != "未知歌手" && !it.equals("unknown artist", true) }.map(::TrackArtist)
+        fun credit(part: String): TrackArtist? {
+            val name = part.trim()
+            return if (name.isEmpty() || name == "本地文件" || name == "未知歌手" || name.equals("unknown artist", true)) null
+            else TrackArtist(name)
+        }
+        val raw = track.artist
+        if (raw.none { it == '/' || it == '、' || it == '，' || it == ';' || it == '；' }) {
+            listOfNotNull(credit(raw))
+        } else artistListSeparator.split(raw).mapNotNull(::credit)
     }
 
     fun keywords(track: Track): List<String> {
@@ -205,13 +220,17 @@ internal object LyricMatching {
         own: LyricTitle, ownAliases: List<String>, found: LyricTitle, foundAliases: List<String>,
     ): Boolean {
         if (own.base.isEmpty() || found.base.isEmpty()) return false
-        if (own.versions != found.versions && !(own.versions == setOf("live") && found.versions.isEmpty())) return false
+        if (own.versions != found.versions &&
+            !(own.versions.size == 1 && "live" in own.versions && found.versions.isEmpty())) return false
         if (own.variantDetails.any { (version, names) ->
                 found.variantDetails[version]?.none { it in names } == true
             }) return false
         if (own.base == found.base) return true
+        if (found.annotations.isEmpty() && foundAliases.isEmpty()) return own.hasName(found.base, ownAliases)
+        if (own.annotations.isEmpty() && ownAliases.isEmpty()) return found.hasName(own.base, foundAliases)
         val foundNames = found.names(foundAliases)
-        return own.names(ownAliases).any { it in foundNames }
+        if (own.base in foundNames || own.annotations.any { it in foundNames }) return true
+        return ownAliases.any { LyricTitle.of(it).base in foundNames }
     }
 
     private val remaster = Regex("""(?:19|20)\d{2}\s*(?:年)?(?:re-?master(?:ed)?|重制|重錄|重录)|(?:re-?master(?:ed)?|重制|重录|重錄)\s*(?:19|20)?\d{0,2}""", RegexOption.IGNORE_CASE)
@@ -274,10 +293,17 @@ internal object LyricMatching {
         val right = artists(hit)
         // Both sets contain the literal artist key, even with extra aliases.
         // Empty keys and every multi-artist credit still need the full check.
-        if (left.size == 1 && right.size == 1 && left[0].name == right[0].name &&
-            LyricTextIdentity.artist(left[0].name).isNotEmpty()) return sameArtist
+        if (left.size == 1 && right.size == 1) {
+            val key = LyricTextIdentity.artist(left[0].name)
+            if (key.isNotEmpty() && (left[0].name == right[0].name ||
+                    key == LyricTextIdentity.artist(right[0].name))) return sameArtist
+        }
         val expected = left.mapNotNull { person ->
-            val extra = aliases[person.id]
+            val extra = if (aliases.isEmpty()) null else aliases[person.id]
+            if (person.aliases.isEmpty() && extra.isNullOrEmpty() && '(' !in person.name && '（' !in person.name) {
+                val key = LyricTextIdentity.artist(person.name)
+                return@mapNotNull if (key.isEmpty()) null else setOf(key)
+            }
             val set = buildSet {
                 artistForms(person.name).filterTo(this, String::isNotEmpty)
                 for (a in person.aliases) artistForms(a).filterTo(this, String::isNotEmpty)
@@ -287,12 +313,22 @@ internal object LyricMatching {
         }
         // Count performers, not aliases. A bilingual credit is one singer.
         val reported = mutableSetOf<String>()
+        fun report(name: String): Boolean {
+            var known = false
+            for (key in artistForms(name)) {
+                if (expected.any { key in it }) {
+                    reported.add(key)
+                    known = true
+                }
+            }
+            return known
+        }
         var extras = 0
         for (person in right) {
-            val variants = (listOf(person.name) + person.aliases).flatMap(::artistForms)
-            val known = variants.filter { key -> expected.any { key in it } }
-            if (known.isNotEmpty()) reported += known
-            else for (part in separator.split(person.name)) {
+            var known = report(person.name)
+            // An alias may also credit another expected performer.
+            for (alias in person.aliases) if (report(alias)) known = true
+            if (!known) for (part in separator.split(person.name)) {
                 val key = LyricTextIdentity.artist(part)
                 if (key.isNotEmpty() && reported.add(key) && expected.none { key in it }) extras++
             }
@@ -311,21 +347,23 @@ internal object LyricMatching {
     private fun evaluate(
         track: Track, hit: Track, aliases: Map<Long, List<String>>, instrumental: Boolean?, playback: Boolean,
     ): LyricMatch? {
-        // Fast numeric duration & ISRC rejection before string/title/artist allocations
-        val duration = if (track.duration > 0 && hit.duration > 0) abs(track.duration - hit.duration) else null
-        val expectedIsrc = validIsrc(track.isrc)
-        val hitIsrc = validIsrc(hit.isrc)
-        if (expectedIsrc != null && hitIsrc != null && expectedIsrc != hitIsrc) return null
+        // Reject impossible candidates before allocating a boxed duration. A
+        // recording code can only corroborate or contradict a code on both sides.
+        val delta = if (track.duration > 0 && hit.duration > 0) abs(track.duration - hit.duration) else -1L
+        if (playback && delta < 0) return null
+        val expectedIsrc = if (hit.isrc == null) null else validIsrc(track.isrc)
+        val hitIsrc = if (expectedIsrc == null) null else validIsrc(hit.isrc)
+        if (hitIsrc != null && expectedIsrc != hitIsrc) return null
 
-        val sameRecording = expectedIsrc != null && expectedIsrc == hitIsrc
-        if (playback && duration == null) return null
+        val sameRecording = hitIsrc != null
         val tolerance = if (playback) playbackTolerance(track.duration)
             else if (sameRecording) (track.duration / 12).coerceIn(5_000, 20_000)
             else (track.duration / 25).coerceIn(3_000, 12_000)
-        if (duration != null && duration > tolerance) return null
+        if (delta > tolerance) return null
         val own = LyricTitle.of(track.title)
         val found = if (track.title == hit.title) own else LyricTitle.of(hit.title)
         if (!titleMatchesParsed(own, track.aliases, found, hit.aliases)) return null
+        val duration = delta.takeIf { it >= 0 }
         val sameBase = own.base == found.base
         val missingLiveTag = own.versions != found.versions
         if (missingLiveTag && (duration == null || duration > 2_000)) return null

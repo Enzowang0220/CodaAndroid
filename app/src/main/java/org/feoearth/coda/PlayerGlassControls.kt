@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -57,23 +58,15 @@ internal fun PlayerAction(
     content: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
     val focused by interaction.collectIsFocusedAsState()
     val reduced = LocalReducedMotion.current
-    val scale = animateFloatAsState(if (pressed && !reduced) .95f else 1f,
-        if (reduced) snap() else CodaMotion.press, label = "Player action press")
     val alpha = animateFloatAsState(if (selected) .16f else 0f,
-        if (reduced) snap() else tween(200), label = "Player action selection")
+        if (reduced) snap() else tween(200, easing = CodaEaseInOut), label = "Player action selection")
     val shape = remember { ContinuousArtworkShape(10.dp) }
     Box(modifier.size(PlayerMetadataPlan.ActionSize).semantics { if (selected) this.selected = true }
-        .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        .clickable(interaction, pressIndication(PressFeedback.Action, tint), enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center) {
         Box(Modifier.size(38.dp)
-            .graphicsLayer {
-                val s = scale.value
-                scaleX = s
-                scaleY = s
-            }
             .clip(shape)
             .drawBehind {
                 val a = alpha.value
@@ -111,26 +104,56 @@ internal class PlayerSliderState(private val holdOnRelease: Boolean = true) {
     }
 }
 
+internal val DockRailInset = 20.dp
+
+/** The capsule shares its lower 36 dp with the controls. Only a horizontal drag
+ * or a tap directly on the rail owns the gesture. Vertical swipes go to the player. */
+@Composable
+internal fun Modifier.dockSeek(
+    state: PlayerSliderState, enabled: Boolean, begin: () -> Unit, commit: (Float) -> Unit,
+): Modifier {
+    if (!enabled) return this
+    val start by rememberUpdatedState(begin)
+    val finish by rememberUpdatedState(commit)
+    return playerSliderGesture(state, LocalLayoutDirection.current == LayoutDirection.Rtl,
+        { start() }, {}, { finish(it) }, {}, docked = true)
+}
+
 private fun Modifier.playerSliderGesture(
     state: PlayerSliderState, rtl: Boolean, begin: () -> Unit, preview: (Float) -> Unit,
-    commit: (Float) -> Unit, cancel: () -> Unit,
-): Modifier = pointerInput(state, rtl) {
+    commit: (Float) -> Unit, cancel: () -> Unit, docked: Boolean = false,
+): Modifier = pointerInput(state, rtl, docked) {
+    val pass = if (docked) PointerEventPass.Initial else PointerEventPass.Main
     awaitEachGesture {
-        val down = awaitFirstDown()
-        val axis = SliderAxis(size.width, 0, 0, 0, rtl)
+        val down = awaitFirstDown(pass = pass)
+        val initialSize = size
+        val fromBottom = size.height - down.position.y
+        if (docked && fromBottom > 36.dp.toPx()) return@awaitEachGesture
+        val axis = SliderAxis(size.width, 0, if (docked) DockRailInset.roundToPx() else 0, 0, rtl)
         var committed = false
         var horizontal = false
-        begin()
-        state.move(axis.fraction(down.position.x))
+        var started = !docked
+        if (started) {
+            begin()
+            state.move(axis.fraction(down.position.x))
+        }
         try {
             while (true) {
-                val event = awaitPointerEvent()
+                val event = awaitPointerEvent(pass)
                 val change = event.changes.singleOrNull() ?: break
-                if (change.id != down.id || change.isConsumed || size.width != axis.width) break
+                if (change.id != down.id || change.isConsumed || size != initialSize) break
                 val delta = change.position - down.position
                 if (!horizontal && delta.getDistance() > viewConfiguration.touchSlop) {
                     if (abs(delta.y) >= abs(delta.x)) break
                     horizontal = true
+                }
+                if (!started) {
+                    if (!horizontal) {
+                        if (change.pressed) continue
+                        if (fromBottom > 10.dp.toPx()) break
+                    }
+                    started = true
+                    begin()
                 }
                 val fraction = axis.fraction(change.position.x)
                 state.move(fraction)
@@ -147,7 +170,7 @@ private fun Modifier.playerSliderGesture(
                 }
             }
         } finally {
-            if (!committed) {
+            if (started && !committed) {
                 state.clear()
                 cancel()
             }
@@ -160,13 +183,14 @@ internal fun PlayerSlider(
     state: PlayerSliderState, value: Float, label: String, thickness: Dp, modifier: Modifier = Modifier,
     enabled: Boolean = true, tint: Color = Color.White, height: Dp = 30.dp, steps: Int = 0,
     begin: () -> Unit = {}, preview: (Float) -> Unit = {}, cancel: () -> Unit = {}, commit: (Float) -> Unit,
-) = PlayerSlider(state, { value }, label, thickness, modifier, enabled, tint, height, steps, begin, preview, cancel, commit)
+) = PlayerSlider(state, { value }, label, thickness, modifier, enabled, tint, height, steps, begin, preview, cancel, commit = commit)
 
 @Composable
 internal fun PlayerSlider(
     state: PlayerSliderState, value: () -> Float, label: String, thickness: Dp, modifier: Modifier = Modifier,
     enabled: Boolean = true, tint: Color = Color.White, height: Dp = 30.dp, steps: Int = 0,
-    begin: () -> Unit = {}, preview: (Float) -> Unit = {}, cancel: () -> Unit = {}, commit: (Float) -> Unit,
+    begin: () -> Unit = {}, preview: (Float) -> Unit = {}, cancel: () -> Unit = {},
+    parentGesture: Boolean = false, commit: (Float) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovering by interaction.collectIsHoveredAsState()
@@ -199,7 +223,7 @@ internal fun PlayerSlider(
         finish(next)
         return true
     }
-    val gesture = if (enabled) Modifier.playerSliderGesture(state, rtl, { start() }, { move(it) }, { finish(it) }, { abort() })
+    val gesture = if (enabled && !parentGesture) Modifier.playerSliderGesture(state, rtl, { start() }, { move(it) }, { finish(it) }, { abort() })
         else Modifier
     val rail = rememberGlassScene(enabled = present)
     val background = inlineGlassScene

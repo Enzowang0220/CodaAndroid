@@ -10,6 +10,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.widget.Chronometer
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
@@ -134,6 +135,77 @@ class WidgetAppearanceTest {
             Color.alpha(face(WidgetStyle.Clear)!!.getPixel(100, 15)))
         assertFalse(face(WidgetStyle.Tinted)!!.sameAs(face(WidgetStyle.Tinted, texture = false)))
         assertNotEquals(widgetColors(app, WidgetStyle.Artwork, null), widgetColors(app, WidgetStyle.Artwork, art))
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxxhdpi")
+    fun denseLauncherKeepsForegroundSharpWithinOneResponsiveBitmapBudget() {
+        val art = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        val material = WidgetMaterial(app, WidgetAppearance(WidgetStyle.Vinyl), art)
+        val disc = requireNotNull(material.artwork)
+        val play = material.playButton(app, true)
+        val backgrounds = WidgetSize.entries.map { requireNotNull(material.background(it)) }
+        assertEquals(352, disc.width)
+        assertEquals(208, play.width)
+        assertTrue(backgrounds.last().width >= 800)
+        assertEquals(0, Color.alpha(disc.getPixel(0, 0)))
+        assertEquals(Color.RED, disc.getPixel(176, 176))
+        assertNotEquals(Color.RED, disc.getPixel(176, 8))
+        val bytes = (backgrounds + disc + play).sumOf { it.allocationByteCount }
+        println("Widget xxxhdpi responsive allocation = $bytes, backgrounds = ${backgrounds.map { it.width }}")
+        assertTrue(bytes <= 3 * 1024 * 1024)
+    }
+
+    @Test fun clocksUseSampleTimeAndFreezeOnPauseSeekAndPreview() {
+        val state = playback.copy(track = Track("8", "长标题".repeat(18), "乐队", "同行"), position = 65_000, duration = 180_000)
+        for (size in listOf(WidgetSize.Standard, WidgetSize.Large)) {
+            val tree = widgetViews(app, size, state, null).apply(app, FrameLayout(app))
+            val time = tree.findViewById<Chronometer>(R.id.widget_elapsed)
+            assertEquals(View.VISIBLE, time.visibility)
+            assertEquals(state.sampledAt - 65_000, time.base)
+            assertTrue(state.ticking)
+            assertEquals(TextView.AUTO_SIZE_TEXT_TYPE_UNIFORM, tree.findViewById<TextView>(R.id.widget_title).autoSizeTextType)
+            if (size == WidgetSize.Large) {
+                assertEquals("同行", tree.findViewById<TextView>(R.id.widget_album).text)
+                assertEquals("03:00", tree.findViewById<TextView>(R.id.widget_duration).text)
+            }
+            val stopped = state.copy(pauseButton = false, position = 90_500)
+            assertFalse(stopped.ticking)
+            widgetViews(app, size, stopped, null).reapply(app, tree)
+            assertEquals("01:30", time.text.toString())
+            val variableRate = state.copy(realtime = false, position = 200_000)
+            assertFalse(variableRate.ticking)
+            widgetViews(app, size, variableRate, null).reapply(app, tree)
+            assertEquals("03:00", time.text.toString())
+            widgetViews(app, size, state, null, preview = true).reapply(app, tree)
+            assertEquals("01:05", time.text.toString())
+            widgetViews(app, size, playback.copy(track = null), null).reapply(app, tree)
+            assertEquals(View.GONE, time.visibility)
+            if (size == WidgetSize.Large) {
+                assertEquals(View.GONE, tree.findViewById<TextView>(R.id.widget_album).visibility)
+                assertEquals(View.GONE, tree.findViewById<TextView>(R.id.widget_duration).visibility)
+            }
+        }
+    }
+
+    @Test fun clockAndAlbumCanBeSelectedIndependentlyOfProgressAndTitle() {
+        val clock = WidgetAppearance(content = setOf(WidgetContent.Time))
+        val album = clock.copy(content = setOf(WidgetContent.Album))
+        val host = FrameLayout(app)
+        val unknown = playback.copy(duration = 0)
+        val standard = widgetViews(app, WidgetSize.Standard, unknown, null, clock).apply(app, host)
+        assertEquals(View.VISIBLE, standard.findViewById<View>(R.id.widget_metadata).visibility)
+        val large = widgetViews(app, WidgetSize.Large, unknown, null, clock).apply(app, host)
+        assertEquals(View.VISIBLE, large.findViewById<View>(R.id.widget_elapsed).visibility)
+        assertEquals(View.INVISIBLE, large.findViewById<View>(R.id.widget_progress).visibility)
+        assertEquals(View.GONE, large.findViewById<View>(R.id.widget_duration).visibility)
+        val record = playback.copy(track = Track("8", "城市", "Coda", "月光"))
+        widgetViews(app, WidgetSize.Large, record, null, album).reapply(app, large)
+        assertEquals(View.VISIBLE, large.findViewById<View>(R.id.widget_metadata).visibility)
+        assertEquals("月光", large.findViewById<TextView>(R.id.widget_album).text)
+        assertEquals(View.GONE, large.findViewById<View>(R.id.widget_timeline).visibility)
+        assertEquals(setOf(WidgetContent.Title, WidgetContent.Progress),
+            WidgetAppearance.decode("Clear|80|true|Title,Progress|false").content)
     }
 
     @Test fun transparentStylesCanSwitchInkOnExistingHosts() {

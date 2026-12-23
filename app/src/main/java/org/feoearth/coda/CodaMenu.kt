@@ -327,8 +327,9 @@ internal fun CodaMenuItem(
     val foreground = (if (destructive) colors.error else colors.onSurface).let {
         if (enabled) it else it.copy(alpha = .43f)
     }
-    val action = if (selected != null) Modifier.selectable(selected, enabled = interactive, role = Role.RadioButton, onClick = onClick)
-        else Modifier.clickable(enabled = interactive, role = Role.Button, onClick = onClick)
+    val feedback = pressIndication(PressFeedback.Row, colors.onSurface)
+    val action = if (selected != null) Modifier.selectable(selected, null, feedback, enabled = interactive, role = Role.RadioButton, onClick = onClick)
+        else Modifier.clickable(null, feedback, enabled = interactive, role = Role.Button, onClick = onClick)
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(if (player) 10.dp else 13.dp))
         .background(if (selected == true) colors.onSurface.copy(alpha = .11f) else Color.Transparent)
         .then(action).padding(horizontal = if (player) 10.dp else 12.dp, vertical = if (player) 6.dp else 8.dp),

@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.SystemClock
 import android.widget.RemoteViews
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -54,8 +55,12 @@ internal fun widgetSize(width: Int, height: Int) = when {
 
 internal data class WidgetPlayback(
     val track: Track?, val pauseButton: Boolean, val position: Long, val duration: Long,
-    val buttons: MediaButtons, val output: String,
+    val buttons: MediaButtons, val output: String, val realtime: Boolean = true,
 ) {
+    // Keep the original sample across slow artwork requests. Exclude it from snapshot equality.
+    val sampledAt = SystemClock.elapsedRealtime()
+    val elapsed get() = position.coerceIn(0L, duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+    val ticking get() = track != null && pauseButton && realtime && (duration <= 0 || elapsed < duration)
     val progress get() = if (duration <= 0) 0 else (position.toDouble() / duration * 1000).toInt().coerceIn(0, 1000)
 }
 
@@ -132,11 +137,12 @@ internal object MusicWidgets {
             if (ready == null) delay(200) // Collapse timeline, metadata, rating and buffering events from the same transition.
             val options = hosts
             val art = state.track?.artwork
-            val cached = context.systemCover(art, 192)
+            val pixels = WidgetPixels(context.resources.displayMetrics).artwork
+            val cached = context.systemCover(art, pixels)
             publish(context, state, options, cached)
             ready?.complete(Unit)
             if (art != null && cached == null && state.pauseButton) {
-                context.systemCover(art, 192, network = true)?.let { publish(context, state, options, it) }
+                context.systemCover(art, pixels, network = true)?.let { publish(context, state, options, it) }
             }
         }
         return render
@@ -162,17 +168,22 @@ internal object MusicWidgets {
     /** Piggyback on the existing 15s playing-only checkpoint, without resending any bitmaps. */
     fun progress(context: Context) {
         if (hosts.isEmpty()) return
-        val large = hosts.filterValues { host ->
-            WidgetContent.Progress in host.appearance.content && widgetSize(host.options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH),
-                host.options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)) == WidgetSize.Large
+        val current = live?.invoke() ?: return
+        val targets = hosts.filterValues { host ->
+            val size = widgetSize(host.options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH),
+                host.options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT))
+            val content = host.appearance.content
+            (WidgetContent.Progress in content && size == WidgetSize.Large) ||
+                (!current.ticking && WidgetContent.Time in content && size != WidgetSize.Compact)
         }
-        if (large.isEmpty()) return
-        val progress = live?.invoke()?.progress ?: return
+        if (targets.isEmpty()) return
         val update = RemoteViews(context.packageName, R.layout.widget_large)
-        update.setProgressBar(R.id.widget_progress, 1000, progress, false)
+        update.setProgressBar(R.id.widget_progress, 1000, current.progress, false)
+        // Non-unit playback rates cannot be represented by the launcher's realtime clock.
+        if (!current.ticking) update.widgetTime(current, running = false)
         val manager = AppWidgetManager.getInstance(context)
         scope.launch(Dispatchers.IO) {
-            runCatching { manager.partiallyUpdateAppWidget(large.keys.toIntArray(), update) }.onFailure {
+            runCatching { manager.partiallyUpdateAppWidget(targets.keys.toIntArray(), update) }.onFailure {
                 CodaLogger.event(LogModule.MEDIA, "widget.progress", LogLevel.WARN, error = it)
             }
         }

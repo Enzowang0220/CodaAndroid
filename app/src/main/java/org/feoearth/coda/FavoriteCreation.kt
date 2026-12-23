@@ -2,7 +2,9 @@
 package org.feoearth.coda
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -15,7 +17,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -58,13 +64,7 @@ internal fun FavoriteCreateMenu(
     var open by remember { mutableStateOf(false) }
     val available = enabled && (local || platforms.isNotEmpty())
     Box {
-        if (player) {
-            PlayerButton(Icons.Default.Add, "新建歌单", enabled = available) { open = true }
-        } else CompatibleGlassSurface(scene = inlineGlassScene, interactive = true) {
-            IconButton(onClick = { open = true }, enabled = available) {
-                Icon(Icons.Default.Add, "新建歌单")
-            }
-        }
+        PlaylistControl(Icons.Default.Add, "新建歌单", player, available) { open = true }
         CodaMenu(open, { open = false }, "选择新建歌单的平台", playerMenu = player) {
             for (platform in platforms) {
                 CodaMenuItem(platform.label, mark = PlatformMarks[platform], enabled = available) {
@@ -82,32 +82,39 @@ internal fun FavoriteCreateMenu(
 
 @Composable
 internal fun FavoriteEditor(
-    draft: FavoriteDraft, working: Boolean, ready: Boolean, cancel: () -> Unit, save: () -> Unit,
+    draft: FavoriteDraft, working: Boolean, ready: Boolean, player: Boolean, cancel: () -> Unit, save: () -> Unit,
 ) {
     val focus = remember(draft) { FocusRequester() }
     val enabled = ready && !working && draft.title.isNotBlank()
     val limit = if (draft.provider == null) 120 else 100
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Text("在${draft.provider?.label ?: "本地"}新建歌单", style = MaterialTheme.typography.titleSmall)
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("在${draft.provider?.label ?: "本地"}新建歌单", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(draft.title, { draft.title = it.take(limit) },
-                Modifier.weight(1f).focusRequester(focus), enabled = !working, singleLine = true,
-                label = { Text("歌单名称") },
+            BasicTextField(draft.title, { draft.title = it.take(limit) },
+                Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "歌单名称" },
+                textStyle = LocalTextStyle.current.copy(color = colors.onSurface, fontSize = 16.sp),
+                cursorBrush = SolidColor(colors.primary), enabled = !working, singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (enabled) save() }))
-            IconButton(onClick = cancel, enabled = !working) { Icon(Icons.Default.Close, "取消新建歌单") }
-            IconButton(onClick = save, enabled = enabled) { Icon(Icons.Default.Check, "创建并收藏") }
+                keyboardActions = KeyboardActions(onDone = { if (enabled) save() }),
+                decorationBox = { editor ->
+                    Box(Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                        .background(colors.onSurface.copy(alpha = .08f), RoundedCornerShape(13.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
+                        if (draft.title.isEmpty()) Text("歌单名称", fontSize = 15.sp, color = colors.onSurfaceVariant)
+                        editor()
+                    }
+                })
+            PlaylistControl(Icons.Default.Close, "取消新建歌单", player, !working, cancel)
+            PlaylistControl(Icons.Default.Check, "创建并收藏", player, enabled, save)
         }
         if (draft.provider != null) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .toggleable(draft.privateList, !working, Role.Checkbox) { draft.privateList = it },
-                verticalAlignment = Alignment.CenterVertically) {
-                CodaCheck(draft.privateList)
-                Text("请求设为私密（以平台结果为准）", style = MaterialTheme.typography.bodySmall)
-            }
+            SettingsToggle("私密歌单", draft.privateList, { draft.privateList = it },
+                subtitle = "以平台结果为准", enabled = !working)
         }
-        if (working) LinearProgressIndicator(Modifier.fillMaxWidth())
-        draft.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (working) FavoriteLoading()
+        draft.error?.let { Text(it, color = colors.error) }
+        HorizontalDivider(thickness = .5.dp, color = colors.onSurface.copy(alpha = .1f))
     }
     LaunchedEffect(draft) {
         if (draft.needsFocus) {

@@ -34,10 +34,34 @@ internal class PluginRouter(private val lifecycle: PluginLifecycle, private val 
 
     fun supports(provider: MusicProvider, capability: String, member: String): Boolean {
         val r = lifecycle.owner(provider.sourceId) ?: return false
-        val registration = lifecycle.metadata(r, provider.sourceId) ?: return false
+        return supports(r, provider, capability, member)
+    }
+
+    private fun supports(record: PluginRecord, provider: MusicProvider, capability: String, member: String) =
+        PluginFeatures.control(capability, member) !in record.grants.deniedFeatures &&
+            registered(record, provider, capability, member)
+
+    private fun registered(record: PluginRecord, provider: MusicProvider, capability: String, member: String): Boolean {
+        val registration = lifecycle.metadata(record, provider.sourceId) ?: return false
         return (!registration.optBoolean("_unavailable") || capability == "auth@1") &&
-            PluginFeatures.control(capability, member) !in r.grants.deniedFeatures &&
             registration.optJSONObject(capability)?.opt(member) == true
+    }
+
+    fun canMatchLyrics(provider: MusicProvider): Boolean =
+        lifecycle.owner(provider.sourceId)?.let { canMatchLyrics(it, provider) } == true
+
+    private fun canMatchLyrics(record: PluginRecord, provider: MusicProvider) =
+        supports(record, provider, "lyrics@1", "getLyrics") &&
+            registered(record, provider, "search@1", "searchSongs")
+
+    // The lyrics grant covers only this bounded metadata lookup. Ordinary calls,
+    // including free-text lyric search, still go through resolve().
+    fun searchForLyrics(provider: MusicProvider, query: LyricMatchQuery, revision: String): Any? {
+        val args = JSONArray().put(query.keyword).put(LyricMatchQuery.LIMIT).put(0)
+        return dispatch(provider, "search@1", "searchSongs", args, revision) { record ->
+            if (!canMatchLyrics(record, provider)) denyPlugin("此来源未授权或不支持歌词匹配")
+            session(provider, r = record)
+        }
     }
 
     fun session(provider: MusicProvider, login: Boolean = false, r: PluginRecord = owner(provider)): PluginSessions.Session =
@@ -55,6 +79,15 @@ internal class PluginRouter(private val lifecycle: PluginLifecycle, private val 
             }
             return session.invoke(capability, member, args)
         }
+        return dispatch(provider, capability, member, args, expectedRevision) { record ->
+            resolve(record, provider, capability, member, args)
+        }
+    }
+
+    private fun dispatch(
+        provider: MusicProvider, capability: String, member: String, args: JSONArray, expectedRevision: String?,
+        route: (PluginRecord) -> PluginSessions.Session,
+    ): Any? {
         val record = owner(provider)
         if (expectedRevision != null && expectedRevision != PluginHub.revision(provider))
             throw PluginFailure("cancelled", "账号或插件授权已变更")
@@ -62,7 +95,7 @@ internal class PluginRouter(private val lifecycle: PluginLifecycle, private val 
             guestRequests.invoke(record, provider.sourceId, capability, member, args, route = {
                 pluginSpan(record.manifest, PluginStage.Route, "$capability.$member",
                     final = capability != "playback.audio@1" && capability != "lyrics@1") {
-                    resolve(record, provider, capability, member, args)
+                    route(record)
                 }
             }) { instance -> instance.invoke(capability, member, args) }
         }

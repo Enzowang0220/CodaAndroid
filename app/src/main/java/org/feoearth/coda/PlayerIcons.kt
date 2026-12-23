@@ -17,6 +17,9 @@ internal object PlayerIcons {
     val Next = glyph("Next", "M2,5 L12,11.3 V5.6 Q12,4.4 13.3,5.2 L23,11.4 Q24,12 23,12.7 L13.3,18.9 Q12,19.6 12,18.4 V12.7 L2,19 Q1,19.6 1,18.3 V5.7 Q1,4.4 2,5 Z")
     val Previous = glyph("Previous", "M22,5 L12,11.3 V5.6 Q12,4.4 10.7,5.2 L1,11.4 Q0,12 1,12.7 L10.7,18.9 Q12,19.6 12,18.4 V12.7 L22,19 Q23,19.6 23,18.3 V5.7 Q23,4.4 22,5 Z")
     val AutoMix = outlined("AutoMix", "M3 9v6 M7 5v14 M11 8v8 M15 4v16 M19 9v6 M22 11v2")
+    val CoverFlow = outlined("Cover Flow", "M7 3H17V21H7Z M4 5H2V19H4 M20 5H22V19H20")
+    val TrackList = outlined("Track list", "M3 5H4 M8 5H21 M3 12H4 M8 12H21 M3 19H4 M8 19H21")
+    val Grid = outlined("Grid", "M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z")
     val Shuffle = glyph("Shuffle", "M16,3 L22,7 L16,11 V8 H15 Q13.8,8 12.6,9.8 L8.5,16.1 Q6.8,19 3,19 H2 V17 H3 Q5.6,17 7,14.9 L11,8.7 Q12.7,6 15,6 H16 Z M2,6 H3 Q6.5,6 8.2,8.7 L9.3,10.3 L8,12.2 L6.5,9.8 Q5.3,8 3,8 H2 Z M13,14.5 Q14,16.9 16,17 V14 L22,18 L16,22 V19 Q13.1,19 11.7,16.5 Z")
     val Repeat = glyph("Repeat", "M16,2 L21,6 L16,10 V7 H7 Q4,7 4,10 V13 H2 V10 Q2,5 7,5 H16 Z M8,22 L3,18 L8,14 V17 H17 Q20,17 20,14 V11 H22 V14 Q22,19 17,19 H8 Z")
     @get:Composable

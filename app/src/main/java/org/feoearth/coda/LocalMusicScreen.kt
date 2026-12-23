@@ -289,23 +289,24 @@ private fun LocalScanProgress(music: LocalMusicRepository) {
 @Composable
 private fun LocalSourcesWindow(music: LocalMusicRepository, dismiss: () -> Unit, downloads: () -> Unit) {
     val context = LocalContext.current
+    val motion = rememberPanelMotion(dismiss)
     val sources by music.sources.collectAsState()
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
-        music.importAudio(it); dismiss()
+        music.importAudio(it); motion.close()
     }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
         if (it != null) music.addTree(it)
-        dismiss()
+        motion.close()
     }
     val playlist = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         if (it != null) music.importList(it)
-        dismiss()
+        motion.close()
     }
     val audio = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) music.automatic(true) else music.notice("未授予音频读取权限，仍可手动导入")
-        dismiss()
+        motion.close()
     }
-    GlassPlaylistWindow("音乐来源", dismiss) {
+    GlassPlaylistWindow("音乐来源", dismiss, motion = motion) {
         LazyColumn(Modifier.weight(1f, fill = false)) {
             item {
                 MutedText("只读取所选音频。移除曲库记录不会删除原始文件。")
@@ -313,7 +314,7 @@ private fun LocalSourcesWindow(music: LocalMusicRepository, dismiss: () -> Unit,
                 TextButton({ folder.launch(null) }) { Text("添加或重新授权文件夹") }
                 TextButton({ playlist.launch(arrayOf("*/*")) }) { Text("导入 CUE、M3U 或 M3U8") }
                 MutedText("请先导入对应音频。扫描文件夹时自动读取同目录 CUE。")
-                TextButton({ music.rescan(); dismiss() }) {
+                TextButton({ music.rescan(); motion.close() }) {
                     Icon(Icons.Default.Refresh, null)
                     Spacer(Modifier.width(6.dp))
                     Text("重新扫描全部来源")
@@ -321,10 +322,10 @@ private fun LocalSourcesWindow(music: LocalMusicRepository, dismiss: () -> Unit,
                 val granted = context.canScanAudio()
                 SettingsToggle("自动扫描设备音乐", sources.automatic && granted, change = {
                     if (it && !granted) audio.launch(audioPermission(Build.VERSION.SDK_INT))
-                    else { music.automatic(it); dismiss() }
+                    else { music.automatic(it); motion.close() }
                 })
                 MutedText("开启后读取系统媒体库中的音乐，在应用启动和媒体库变化时更新。")
-                if (sources.automatic && !granted) TextButton({ music.automatic(false); dismiss() }) { Text("权限已失效，停用扫描") }
+                if (sources.automatic && !granted) TextButton({ music.automatic(false); motion.close() }) { Text("权限已失效，停用扫描") }
                 TextButton({ dismiss(); downloads() }) { Text("打开我的下载") }
             }
             items(sources.folders) { path ->
@@ -369,12 +370,12 @@ private fun LocalSongWindow(model: CodaModel, music: LocalMusicRepository, id: S
     when (mode) {
         "edit" -> {
             val fields = remember(id) { mutableStateMapOf<LocalField, String>() }
-            GlassPlaylistWindow("编辑曲库标签", dismiss, actions = {
-                TextButton(dismiss) { Text("取消") }
+            GlassPlaylistWindow("编辑曲库标签", dismiss, actions = { close ->
+                TextButton(close) { Text("取消") }
                 TextButton(enabled = fields.isNotEmpty() && fields.all { (key, value) -> key.valid(value) }, onClick = {
                     val next = song.fields + fields.mapValues { it.value.trim() }
                     music.change { edit(id, next) }
-                    dismiss()
+                    close()
                 }) { Text("保存") }
             }) {
                 MutedText("标签只保存在 Coda，重新扫描时保留。曲号和碟号支持 1/12 格式。")

@@ -109,7 +109,7 @@ internal fun AggregateHomeView(
             LazyColumn(
                 modifier = Modifier.fillMaxSize().clipToBounds(),
                 state = list,
-                contentPadding = PaddingValues(top = if (wide) 16.dp else 0.dp, bottom = bottom + inset),
+                contentPadding = PaddingValues(top = if (wide) TabletTopClearance + 16.dp else 0.dp, bottom = bottom + inset),
                 verticalArrangement = Arrangement.spacedBy(32.dp),
             ) {
                 if (!wide) {
@@ -251,7 +251,7 @@ internal fun AggregateHomeView(
                                     title = section.title,
                                     inset = inset,
                                     onClick = section.page?.let { target -> { openPage(target, section.provider) } }
-                                        ?: if (wide) null else ({ openSongs(section.provider, section.slot) }),
+                                        ?: { openSongs(section.provider, section.slot) },
                                 )
                                 when {
                                     section.tracks.isNotEmpty() -> {
@@ -413,7 +413,7 @@ internal fun AggregateSectionHeader(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = inset)
-            .let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it },
+            .let { if (onClick != null) it.clickable(null, pressIndication(PressFeedback.Header), role = Role.Button, onClick = onClick) else it },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

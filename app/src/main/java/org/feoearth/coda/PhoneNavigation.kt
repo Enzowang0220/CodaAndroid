@@ -19,12 +19,6 @@ internal data class SearchResultRoute(val keyword: String, val tab: SearchTab, v
     }
 }
 
-internal data class TabletSidebarRoot(val key: String, val depth: Int) : Serializable {
-    private companion object {
-        const val serialVersionUID = 1L
-    }
-}
-
 internal data class PhoneDestination(
     val tab: PhoneTab,
     val page: PhonePage? = null,
@@ -32,7 +26,6 @@ internal data class PhoneDestination(
     val ancestors: List<CatalogEntry>? = null,
     val exploreCategory: String? = null,
     val artistSection: ArtistSectionDestination? = null,
-    val sidebarRoot: TabletSidebarRoot? = null,
     val searchResults: SearchResultRoute? = null,
     val downloadRoute: DownloadLibraryRoute? = null,
     /** Platform that owns this secondary page. Null means the page aggregates every enabled platform. */
@@ -46,7 +39,6 @@ internal data class PhoneDestination(
             null -> 0
             else -> 1
         }
-    val isSidebarRoot: Boolean get() = sidebarRoot?.depth == depth
     val visibleArtistSection: ArtistSection? get() = artistSection?.takeIf { collection?.matches(it.artist) == true }?.section
     val pageTitle: String? get() = searchResults?.tab?.title ?: exploreCategory ?: page?.titleFor(platform ?: collection?.provider)
     val pageStateKey: String get() = searchResults?.let { "$tab/search/${it.source}/${it.tab}/${it.keyword}" }
@@ -78,14 +70,13 @@ internal data class PhoneDestination(
 
     fun parent(): PhoneDestination {
         val trail = ancestors.orEmpty()
-        val parent = when {
+        return when {
             visibleArtistSection != null -> copy(artistSection = null)
             collection != null -> copy(collection = trail.lastOrNull(), ancestors = trail.dropLast(1).takeIf { it.isNotEmpty() })
             downloadRoute is DownloadLibraryRoute.Collection -> copy(downloadRoute = DownloadLibraryRoute.Category(downloadRoute.category))
             downloadRoute != null -> copy(downloadRoute = null)
             else -> copy(page = null, exploreCategory = null, searchResults = null, platform = null, songSlot = null)
         }
-        return if (sidebarRoot != null && parent.depth < sidebarRoot.depth) parent.copy(sidebarRoot = null) else parent
     }
 
     private companion object {
@@ -121,9 +112,6 @@ internal data class PhoneNavigation(
         return copy(destinations = next)
     }
 
-    fun openSidebar(destination: PhoneDestination, key: String): PhoneNavigation =
-        replace(destination.copy(sidebarRoot = TabletSidebarRoot(key, destination.depth))).copy(tab = destination.tab)
-
     /** Pops routes owned by [provider] and leaves every other tab's stack in place. */
     fun withoutPlatform(provider: MusicProvider): PhoneNavigation {
         fun prune(route: PhoneDestination): PhoneDestination {
@@ -142,15 +130,11 @@ internal data class PhoneNavigation(
     }
 
     fun remove(entry: CatalogEntry): PhoneNavigation {
-        val openedFromSidebar = current.sidebarRoot?.key == sidebarPlaylistKey(entry)
-        val pruned = copy(destinations = destinations.mapValues { (_, route) ->
+        return copy(destinations = destinations.mapValues { (_, route) ->
             var remaining = route
             while (remaining.collections.any { it.matches(entry) }) remaining = remaining.parent()
             remaining
         }.filterValues { it.depth > 0 })
-        return if (openedFromSidebar) {
-            pruned.openSidebar(PhoneDestination(PhoneTab.Home), sidebarTabKey(PhoneTab.Home))
-        } else pruned
     }
 
     private companion object {

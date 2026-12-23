@@ -46,14 +46,17 @@ import kotlin.math.abs
 private val QueueShape = RoundedCornerShape(14.dp)
 private val HandleWidth = 48.dp
 
-private data class QueueDrag(
+private class QueueDrag(
     val snapshot: PlaybackQueue,
     val from: Int,
-    val to: Int,
-    val touchY: Float,
+    touchY: Float,
     val grabOffset: Float,
     val rowHeight: Int,
 ) {
+    // Only a change of destination affects the list. The lifted row reads
+    // pointer movement in its graphics layer, independently of composition.
+    var to by mutableIntStateOf(from)
+    var touchY by mutableFloatStateOf(touchY)
     val rowTop: Float get() = touchY - grabOffset
 }
 
@@ -184,11 +187,12 @@ internal fun QueuePanel(queue: PlaybackQueue, controls: PlaybackQueueControls, s
 
     fun preview(gesture: QueueDrag) {
         val destination = list.target(gesture)
-        if (destination != (drag?.to ?: gesture.from)) {
-            // During a preview, keep the viewport anchored to its position rather than to a moved row's key.
+        if (destination != gesture.to) {
+            // Keep the viewport anchored to its position as row keys move.
             keepViewport()
+            gesture.to = destination
         }
-        drag = gesture.copy(to = destination)
+        drag = gesture
     }
 
     LaunchedEffect(active != null, queue.generation, edge) {
@@ -223,7 +227,7 @@ internal fun QueuePanel(queue: PlaybackQueue, controls: PlaybackQueueControls, s
             val row = layout.visibleItemsInfo.firstOrNull { startY >= it.offset && startY < it.offset + it.size }
                 ?: return@awaitEachGesture
             if (row.index !in snapshot.slots.indices) return@awaitEachGesture
-            val gesture = QueueDrag(snapshot, row.index, row.index, down.position.y, startY - row.offset, row.size)
+            val gesture = QueueDrag(snapshot, row.index, down.position.y, startY - row.offset, row.size)
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -233,7 +237,8 @@ internal fun QueuePanel(queue: PlaybackQueue, controls: PlaybackQueueControls, s
                     if (!touch.pressed) {
                         drag?.let { finished ->
                             touch.consume()
-                            val destination = list.target(finished.copy(touchY = touch.position.y))
+                            finished.touchY = touch.position.y
+                            val destination = list.target(finished)
                             if (destination != finished.from) {
                                 keepViewport()
                                 snapshot.move(finished.from, destination)?.let(::commitMove)
@@ -245,7 +250,8 @@ internal fun QueuePanel(queue: PlaybackQueue, controls: PlaybackQueueControls, s
                     if (drag == null && abs(delta.x) > viewConfiguration.touchSlop && abs(delta.x) > abs(delta.y)) break
                     if (drag == null && abs(delta.y) <= viewConfiguration.touchSlop) continue
                     touch.consume()
-                    preview((drag ?: gesture).copy(touchY = touch.position.y))
+                    gesture.touchY = touch.position.y
+                    preview(gesture)
                 }
             } finally {
                 drag = null
@@ -257,7 +263,7 @@ internal fun QueuePanel(queue: PlaybackQueue, controls: PlaybackQueueControls, s
             contentPadding = PaddingValues(vertical = 4.dp),
         ) {
             itemsIndexed(rows, key = { _, slot -> slot.id }) { index, slot ->
-                val picked = active?.snapshot?.slots?.get(active.from) == slot
+                val picked = active?.snapshot?.slots?.get(active.from)?.id == slot.id
                 val menu = rememberCodaMenuState()
                 QueueRow(slot.track, queue.currentId == slot.id,
                     Modifier.codaPlacement(this)

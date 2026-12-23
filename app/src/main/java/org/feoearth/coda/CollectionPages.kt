@@ -3,10 +3,6 @@ package org.feoearth.coda
 
 import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,7 +29,6 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -66,14 +61,13 @@ internal fun CollectionScreen(
     onAccount: () -> Unit, onDeleted: (CatalogEntry) -> Unit, openRelated: (CatalogEntry) -> Unit,
     openSection: (ArtistSection) -> Unit, showBack: Boolean = true,
     replacePlatform: (CatalogEntry) -> Unit,
-    coverFlowTracks: MutableState<List<Track>?>? = null,
 ) {
     val content = model.collectionContent(entry)
     val card = model.catalogCard(entry)
     val dark = MaterialTheme.colorScheme.isDarkAppearance()
     if (section != null) {
         LaunchedEffect(current, dark) { if (current) onColorScheme(dark) }
-        GlassPage(modifier, MaterialTheme.colorScheme.background, tabVisible) {
+        GlassPage(modifier.padding(top = if (wide) TabletTopClearance else 0.dp), MaterialTheme.colorScheme.background, tabVisible) {
             ArtistSectionPage(model, entry, section, Modifier.fillMaxSize(), bottom, wide, origin, back, openRelated)
         }
         return
@@ -91,7 +85,6 @@ internal fun CollectionScreen(
     val appearance = rememberDetailAppearance(if (wide) null else artwork, dark)
     LaunchedEffect(current, appearance.dark) { if (current) onColorScheme(appearance.dark) }
     val editable = model.canEditPlaylist(entry)
-    val inset = catalogInset(wide)
     MaterialTheme(colorScheme = if (appearance.dark) CodaNight else CodaDay) {
         val colors = MaterialTheme.colorScheme
         GlassScene(inline = true, enabled = tabVisible) {
@@ -99,12 +92,12 @@ internal fun CollectionScreen(
                 Box {
                     val background = Modifier.matchParentSize().glassSource(scene = inlineGlassScene)
                     if (wide) Spacer(background.background(colors.background)) else DetailBackdrop(appearance, background)
-                    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                    Column(Modifier.fillMaxSize().statusBarsPadding().padding(top = if (wide) TabletTopClearance else 0.dp)) {
                         if (showBack) CatalogBackBar(if (wide) "" else origin, back = back)
                         val remove: ((Track) -> Unit)? = if (editable &&
                             entry.provider.scriptPlatform()?.has("mutations@1", "updatePlaylistTracks") != false)
                             ({ model.changeCloudPlaylist(entry, it, add = false) }) else null
-                        if (!wide && !artist) {
+                        if (!artist) {
                             val album = entry.kind == CatalogKind.Albums
                             val details = content.details
                             val albumArtist = details.albumArtist?.takeIf { it.hasArtistDiscography }
@@ -116,7 +109,7 @@ internal fun CollectionScreen(
                                 if (album) "在专辑中搜索" else "在歌单中搜索", bottom,
                                 content.loading, content.error != null, { model.loadCollection(entry, refresh = true) },
                                 addedTimes = details.addedTimes, avatar = details.avatar ?: card.creatorAvatarUrl, showAvatar = true, ranks = details.ranks, remove = remove,
-                                source = if (album) 0 else entry.id, coverFlowTracks = coverFlowTracks,
+                                source = if (album) 0 else entry.id,
                                 footer = {
                                     if (albumArtist != null) item("other albums") {
                                         OtherAlbums(model, albumArtist, entry, openRelated)
@@ -125,35 +118,30 @@ internal fun CollectionScreen(
                                 CollectionActions(model, entry, content, subscriptionKind, editable, current,
                                     onAccount, onDeleted, replacePlatform, displayed, order, change, openRelated)
                             }
-                        } else BoxWithConstraints(Modifier.fillMaxSize()) {
-                            val width = maxWidth
-                            val list = rememberSongList(content.tracks, content.details.addedTimes, content.loading)
-                            val tracks = list.tracks
-                            LazyColumn(Modifier.imePadding(), state = list.viewport, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
-                                item(key = "collection header") {
-                                    if (!artist) SearchField(list.query, list.search,
-                                        if (entry.kind == CatalogKind.Albums) "在专辑中搜索" else "在歌单中搜索",
-                                        list.finish, Modifier.padding(horizontal = inset).padding(top = 8.dp),
-                                        capsule = true, cancellable = true)
-                                    CollectionHero(card, content, artwork, width, wide) {
-                                        CollectionActions(model, entry, content, subscriptionKind, editable, current,
-                                            onAccount, onDeleted, replacePlatform, tracks,
-                                            list.order.takeUnless { artist }, list.sort, openRelated, glass = false)
+                        } else {
+                            val actions: @Composable () -> Unit = {
+                                CollectionActions(model, entry, content, subscriptionKind, editable, current,
+                                    onAccount, onDeleted, replacePlatform, content.tracks, openRelated = openRelated, glass = false)
+                            }
+                            CollectionPanes(bottom, header = { size ->
+                                TabletDetailHeader(collectionCover(card, content, artwork), collectionMetadata(card, content),
+                                    size, circular = true, actions = actions)
+                            }) { width ->
+                                LazyColumn(Modifier.imePadding(), contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
+                                    if (!wide) item(key = "collection header") {
+                                        CoverDetailHero(collectionCover(card, content, artwork), collectionMetadata(card, content),
+                                            width, circularArtwork = true, showsAvatar = false, actions = actions)
                                     }
-                                }
-                                if (content.loading || content.error != null || !list.updating && tracks.isEmpty()) item(key = "track status") {
-                                    FeedStatus(content.loading, content.error != null,
-                                        if (list.query.isBlank()) "暂无歌曲" else "没有找到相关曲目") {
-                                        model.loadCollection(entry, refresh = true)
+                                    if (content.loading || content.error != null || content.tracks.isEmpty()) item(key = "track status") {
+                                        FeedStatus(content.loading, content.error != null, "暂无歌曲") {
+                                            model.loadCollection(entry, refresh = true)
+                                        }
                                     }
-                                }
-                                if (artist) artistSections(model, entry, content.tracks, wide, openRelated, openSection)
-                                else catalogTrackList(tracks, model, width, wide,
-                                    remove = remove,
-                                    ranks = content.details.ranks, source = entry.id.takeIf { entry.kind == CatalogKind.Playlists } ?: 0)
-                                if (artist && (entry.provider.scriptPlatform()?.has("catalog@1", "getSimilarArtists") == true)) item(key = "similar artists") {
-                                    SimilarArtistShelf(entry, content.similarArtists, wide, openRelated) {
-                                        openSection(ArtistSection.Similar)
+                                    artistSections(model, entry, content.tracks, wide, openRelated, openSection)
+                                    if (entry.provider.scriptPlatform()?.has("catalog@1", "getSimilarArtists") == true) item(key = "similar artists") {
+                                        SimilarArtistShelf(entry, content.similarArtists, wide, openRelated) {
+                                            openSection(ArtistSection.Similar)
+                                        }
                                     }
                                 }
                             }
@@ -166,14 +154,18 @@ internal fun CollectionScreen(
 }
 
 @Composable
-private fun CollectionHero(
-    entry: CatalogEntry, content: CollectionState, artwork: String?, width: Dp, wide: Boolean,
-    actions: @Composable () -> Unit,
+internal fun TabletDetailHeader(
+    cover: Track, metadata: String, size: Dp, circular: Boolean = false,
+    avatar: String? = null, showsAvatar: Boolean = false, actions: @Composable () -> Unit,
 ) {
-    val artist = entry.kind == CatalogKind.Artists
-    val metadata = remember(entry, content) { collectionMetadata(entry, content) }
-    CoverDetailHero(collectionCover(entry, content, artwork), metadata, width, wide, circularArtwork = artist,
-        showsAvatar = !artist, avatar = content.details.avatar ?: entry.creatorAvatarUrl, actions = actions)
+    val shape = if (circular) CircleShape else RoundedCornerShape(16.dp)
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        DetailCoverArtwork(cover, Modifier.size(size).shadow(18.dp, shape, clip = false), circular)
+        Spacer(Modifier.height(16.dp))
+        DetailInformation(cover.title, cover.artist, avatar, metadata, showsAvatar, centered = true)
+        Spacer(Modifier.height(24.dp))
+        actions()
+    }
 }
 
 private fun collectionCover(entry: CatalogEntry, content: CollectionState, artwork: String?): Track {
@@ -192,32 +184,19 @@ private fun collectionCover(entry: CatalogEntry, content: CollectionState, artwo
 
 @Composable
 internal fun CoverDetailHero(
-    cover: Track, metadata: String, width: Dp, wide: Boolean,
+    cover: Track, metadata: String, width: Dp,
     circularArtwork: Boolean, showsAvatar: Boolean, avatar: String? = null,
     actions: @Composable () -> Unit,
 ) {
     val shape = if (circularArtwork) CircleShape else RoundedCornerShape(12.dp)
-    if (wide) {
-        val size = (width * .30f).coerceIn(168.dp, 240.dp)
-        Row(Modifier.fillMaxWidth().padding(horizontal = catalogInset(true)).padding(top = 16.dp, bottom = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            DetailCoverArtwork(cover, Modifier.size(size), circularArtwork)
-            Column(Modifier.weight(1f).heightIn(min = size)) {
-                DetailInformation(cover.title, cover.artist, avatar, metadata, showsAvatar, centered = false)
-                Spacer(Modifier.weight(1f).heightIn(min = 16.dp))
-                actions()
-            }
-        }
-    } else {
-        val size = (width * .68f).coerceAtMost(300.dp)
-        Column(Modifier.fillMaxWidth().padding(horizontal = catalogInset(false)).padding(vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            DetailCoverArtwork(cover, Modifier.size(size).shadow(18.dp, shape, clip = false), circularArtwork)
-            Spacer(Modifier.height(24.dp))
-            DetailInformation(cover.title, cover.artist, avatar, metadata, showsAvatar, centered = true)
-            Spacer(Modifier.height(16.dp))
-            actions()
-        }
+    val size = (width * .68f).coerceAtMost(300.dp)
+    Column(Modifier.fillMaxWidth().padding(horizontal = catalogInset(false)).padding(vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        DetailCoverArtwork(cover, Modifier.size(size).shadow(18.dp, shape, clip = false), circularArtwork)
+        Spacer(Modifier.height(24.dp))
+        DetailInformation(cover.title, cover.artist, avatar, metadata, showsAvatar, centered = true)
+        Spacer(Modifier.height(16.dp))
+        actions()
     }
 }
 
@@ -471,9 +450,9 @@ internal fun DetailPrimaryButton(
     val foreground = if (dark) Color.Black else Color.White
     val background = if (dark) Color.White else Color.Black
     Row(
-        modifier.heightIn(min = 56.dp).clip(CircleShape)
-            .background(background.copy(alpha = if (enabled) 1f else .35f))
-            .clickable(enabled = enabled, role = Role.Button, onClick = action)
+        modifier.heightIn(min = 56.dp)
+            .clickable(null, pressIndication(PressFeedback.Card), enabled = enabled, role = Role.Button, onClick = action)
+            .clip(CircleShape).background(background.copy(alpha = if (enabled) 1f else .35f))
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
@@ -491,21 +470,16 @@ internal fun DetailIconButton(
 ) {
     val colors = MaterialTheme.colorScheme
     val view = LocalView.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val reduced = LocalReducedMotion.current
-    val scale by animateFloatAsState(if (pressed && !reduced) .94f else 1f,
-        if (reduced) snap() else CodaMotion.press, label = "Detail press")
     val target = Modifier.size(56.dp).clip(CircleShape).semantics {
         contentDescription = label
         if (pending) stateDescription = "正在更新"
-    }.clickable(interactionSource = interaction, indication = ripple(), enabled = enabled && !pending, role = Role.Button) {
+    }.clickable(null, pressIndication(PressFeedback.Action), enabled = enabled && !pending, role = Role.Button) {
         if (checked != null) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         action()
     }
     val glyph: @Composable BoxScope.() -> Unit = {
         val tint = colors.onBackground.copy(alpha = if (!available) .42f else if (pending) .65f else 1f)
-        val size = Modifier.align(Alignment.Center).size(24.dp).graphicsLayer { scaleX = scale; scaleY = scale }
+        val size = Modifier.align(Alignment.Center).size(24.dp)
         if (checked == null) Icon(icon, null, size, tint = tint)
         else FavoriteGlyph(checked, tint, size, selectedIcon = icon)
         if (pending) {

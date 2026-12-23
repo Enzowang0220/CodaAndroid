@@ -17,13 +17,30 @@ class NowPlayingLayoutTest {
 
     @Test
     fun splitControlsFitAndLyricsStartAtTheLeadingEdgeOfTheHandle() {
-        val normal = tabletPlayerColumns(1024.dp)
-        val narrow = tabletPlayerColumns(600.dp)
-
+        val normal = TabletPlayerPlan(1024.dp, 715.dp, 56.dp)
+        val narrow = TabletPlayerPlan(600.dp, 547.dp, 56.dp)
         assertEquals(490.dp, normal.playbackWidth)
-        assertEquals(387.6f, normal.controlsWidth.value, .01f)
-        assertTrue(narrow.controlsWidth >= 248.dp)
-        assertTrue(narrow.controlsWidth <= narrow.playbackWidth)
+        assertEquals(387.6f, normal.coverSize.value, .01f)
+        assertEquals(218.dp, narrow.coverSize)
+        assertEquals(30.dp, narrow.trailingInset)
+        assertTrue(narrow.coverSize <= narrow.playbackWidth)
+    }
+
+    @Test fun tabletPlayerBalancesArtworkWithControlsAndKeepsVolumeInShortSplits() {
+        for (width in listOf(600, 820, 1024, 1366, 1600)) {
+            for (height in listOf(300, 550, 715, 900, 1100)) {
+                val plan = TabletPlayerPlan(width.dp, height.dp, 56.dp)
+                val stack = with(plan) {
+                    topPadding + coverSize + artworkGap + metadataHeight + metadataGap + progressHeight +
+                        progressGap + transportHeight + transportGap + volumeHeight + footerGap + footerHeight
+                }
+                if (height >= 600) assertEquals(height.toFloat(), stack.value, .01f)
+                else assertTrue(stack.value + .01f >= height)
+                assertEquals(plan.playbackWidth.value, (plan.coverSize + plan.trailingInset * 2).value, .01f)
+                assertTrue(plan.scale in .9f..1.2f)
+                assertTrue(plan.volumeHeight >= 28.dp)
+            }
+        }
     }
 
     @Test

@@ -8,7 +8,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,10 +40,10 @@ internal fun FavoriteSheet(model: CodaModel, track: Track, dismiss: () -> Unit) 
 
 @Composable
 private fun FavoriteFrame(
-    player: Boolean, close: () -> Unit, menu: @Composable () -> Unit, content: @Composable (Modifier) -> Unit,
+    motion: PanelMotion?, close: () -> Unit, menu: @Composable () -> Unit, content: @Composable (Modifier) -> Unit,
 ) {
-    if (!player) {
-        GlassPlaylistWindow(FavoriteTitle, close, headerAction = menu) {
+    if (motion != null) {
+        GlassPlaylistWindow(FavoriteTitle, close, headerAction = menu, motion = motion) {
             content(Modifier.heightIn(max = 460.dp))
         }
         return
@@ -49,7 +53,7 @@ private fun FavoriteFrame(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(FavoriteTitle, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
             menu()
-            PlayerButton(Icons.Default.Close, "关闭$FavoriteTitle", onClick = close)
+            PlaylistControl(Icons.Default.Close, "关闭$FavoriteTitle", player = true, click = close)
         }
         content(Modifier.weight(1f).avoidImeOverlap())
     }
@@ -76,9 +80,10 @@ private fun FavoritePicker(model: CodaModel, track: Track, player: Boolean, clos
         track.allowsFavoriteAccount(it) && accounts.directory.enabled(it) && expiredMusicAccounts[it.provider] == it.id
     }
     val context = LocalContext.current.applicationContext
+    val motion = if (player) null else rememberPanelMotion(close)
     val added: (String) -> Unit = { message ->
         android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
-        close()
+        (motion?.close ?: close).invoke()
     }
     // Dispose matching, pending operations and drafts together on account changes.
     key(track, sessions) {
@@ -111,7 +116,7 @@ private fun FavoritePicker(model: CodaModel, track: Track, player: Boolean, clos
         val draft = editing
         val working = actions.working || draft?.savingLocal == true
         val platforms = providers.filter(library::canCreate)
-        FavoriteFrame(player, close, menu = {
+        FavoriteFrame(motion, close, menu = {
             FavoriteCreateMenu(platforms, track.localUri != null, !working && !library.busy, player) {
                 actions.feedback = null
                 attempt = 0
@@ -126,13 +131,14 @@ private fun FavoritePicker(model: CodaModel, track: Track, player: Boolean, clos
             val filter = query.trim()
             LaunchedEffect(draft) { if (draft != null) list.scrollToItem(0) }
             Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SearchField(query, { query = it }, "搜索歌单", { focus.clearFocus() }, capsule = true)
+                SearchField(query, { query = it }, "搜索歌单", { focus.clearFocus() },
+                    Modifier.clip(CircleShape), height = 42.dp, capsule = true)
                 LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), state = list) {
                     if (draft != null) item("create") {
                         val local = draft.provider == null
                         val ready = local || target != null && draft.provider == selected &&
                             selected in platforms && !library.busy
-                        FavoriteEditor(draft, working, ready, cancel = {
+                        FavoriteEditor(draft, working, ready, player, cancel = {
                             focus.clearFocus()
                             editing = null
                         }) {
@@ -170,10 +176,10 @@ private fun FavoritePicker(model: CodaModel, track: Track, player: Boolean, clos
                         }
                     }
                     for (account in expired) item("expired:${account.provider.sourceId}") {
-                        MutedText("${account.provider.label} 登录已失效，请在账号与平台中重新登录")
+                        FavoriteNotice("${account.provider.label} 登录已失效，请在账号与平台中重新登录")
                     }
                     if (cloud && providers.isEmpty() && expired.isEmpty()) item("signin") {
-                        MutedText(when {
+                        FavoriteNotice(when {
                             !accounts.initialized -> "正在恢复平台账号…"
                             active.isNotEmpty() -> "当前平台不支持收藏或编辑歌单"
                             track.privateCloud -> "云盘歌曲仅支持原平台的所属账号，请切换账号并启用平台"
@@ -181,7 +187,7 @@ private fun FavoritePicker(model: CodaModel, track: Track, player: Boolean, clos
                         })
                     }
                     item("local") { LocalFavoriteTargets(model, track, filter, added) }
-                    if (!cloud) item("scope") { MutedText("这首歌仅支持本地收藏，无法添加到平台歌单") }
+                    if (!cloud && filter.isEmpty()) item("scope") { FavoriteNotice("这首歌仅支持本地收藏") }
                 }
                 FavoriteFeedback(actions)
             }
@@ -191,7 +197,7 @@ private fun FavoritePicker(model: CodaModel, track: Track, player: Boolean, clos
 
 @Composable
 private fun FavoriteMatchStatus(match: FavoriteMatch?, retry: () -> Unit) {
-    if (match == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (match == null) FavoriteLoading()
     else FavoriteRetry((match as? FavoriteMatch.Failed)?.message ?: "未找到同一录音", retry)
 }
 
@@ -209,18 +215,21 @@ private fun FavoriteGroup(
         open -> "正在匹配这首歌…"
         else -> "展开后匹配这首歌"
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).semantics {
+    val rotation = animateFloatAsState(if (open) 180f else 0f,
+        if (LocalReducedMotion.current) snap() else CodaMotion.settle, label = "Playlist provider")
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
         heading()
         stateDescription = if (open) "已展开" else "已收起"
-    }.clickable(enabled, role = Role.Button, onClick = toggle).padding(horizontal = 4.dp, vertical = 6.dp),
+    }.clickable(enabled, role = Role.Button, onClick = toggle).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(PlatformMarks[provider], null, Modifier.size(22.dp))
+        Icon(PlatformMarks[provider], null, Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
-            Text(provider.label, style = MaterialTheme.typography.titleSmall)
-            Text(description, style = MaterialTheme.typography.labelMedium,
+            Text(provider.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(description, fontSize = 13.sp, lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null)
+        Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(20.dp).graphicsLayer { rotationZ = rotation.value },
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

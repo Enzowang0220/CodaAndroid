@@ -85,7 +85,8 @@ private fun homePlayCount(count: Long): String = if (Locale.getDefault().languag
 @Composable
 internal fun CatalogSectionHeader(title: String, modifier: Modifier = Modifier, open: (() -> Unit)? = null) {
     Row(
-        modifier.then(if (open == null) Modifier else Modifier.clickable(onClick = open)).heightIn(min = 44.dp),
+        modifier.then(if (open == null) Modifier else Modifier.clickable(null, pressIndication(PressFeedback.Header),
+            role = Role.Button, onClick = open)).heightIn(min = 44.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -97,6 +98,11 @@ internal fun CatalogSectionHeader(title: String, modifier: Modifier = Modifier, 
 
 @Composable
 internal fun CatalogBackBar(origin: String, title: String? = null, back: () -> Unit) {
+    if (LocalWideBrowse.current) {
+        if (title != null) Text(title, Modifier.fillMaxWidth().padding(horizontal = TabletSideInset, vertical = 8.dp),
+            fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        return
+    }
     if (title == null) {
         Box(Modifier.fillMaxWidth().heightIn(min = 44.dp)) {
             catalogBackButton(origin, back, Modifier.align(Alignment.CenterStart))
@@ -141,6 +147,7 @@ internal fun CatalogCoverCard(
     reserveSubtitleSpace: Boolean = false,
     versions: (@Composable () -> Unit)? = null,
     showVersions: (() -> Unit)? = null,
+    coverRadius: Dp = CatalogCoverRadius,
 ) {
     val artist = entry.kind == CatalogKind.Artists
     val visibleEntry = remember(entry) {
@@ -148,17 +155,19 @@ internal fun CatalogCoverCard(
     }
     val coverTrack = remember(visibleEntry) { visibleEntry.displayTrack() }
     val visibleSubtitle = remember(subtitle) { subtitle.safeDisplayText().orEmpty() }
+    val card = pressIndication(PressFeedback.Card)
+    val bounds = if (homeStyle) modifier else modifier.clip(RoundedCornerShape(8.dp))
     Column(
-        if (homeStyle) modifier.homeCardClick { open(entry) }
-        else modifier.clip(RoundedCornerShape(8.dp)).then(if (showVersions == null) Modifier.clickable { open(entry) }
-            else Modifier.combinedClickable(onClick = { open(entry) }, onLongClickLabel = "跨平台版本", onLongClick = showVersions)),
+        if (showVersions == null || homeStyle) bounds.clickable(null, card, role = Role.Button) { open(entry) }
+        else bounds.combinedClickable(null, card, onClick = { open(entry) }, role = Role.Button,
+            onLongClickLabel = "跨平台版本", onLongClick = showVersions),
         horizontalAlignment = if (artist) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-            Artwork(coverTrack, Modifier.fillMaxSize(), CatalogCoverRadius, circular = artist, continuous = homeStyle)
+            Artwork(coverTrack, Modifier.fillMaxSize(), coverRadius, circular = artist, continuous = homeStyle)
             versions?.invoke()
             if (homeStyle) Box(Modifier.matchParentSize().border(
-                .5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .08f), ContinuousArtworkShape(CatalogCoverRadius),
+                .5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .08f), if (artist) CircleShape else ContinuousArtworkShape(coverRadius),
             ))
             if (entry.kind == CatalogKind.Playlists && entry.playCount > 0) {
                 Row(
@@ -186,6 +195,9 @@ internal fun CatalogCoverCard(
     }
 }
 
+internal fun catalogColumnCount(width: Dp, inset: Dp, minimumCardWidth: Dp): Int =
+    ((width - inset * 2 + 16.dp) / (minimumCardWidth + 16.dp)).toInt().coerceAtLeast(2)
+
 internal fun LazyListScope.catalogGrid(
     entries: List<CatalogEntry>,
     width: Dp,
@@ -195,13 +207,17 @@ internal fun LazyListScope.catalogGrid(
     reserveTitleSpace: Boolean = false,
     card: (@Composable (CatalogEntry, Modifier) -> Unit)? = null,
     minimumCardWidth: Dp = CatalogCoverSize,
+    animateChanges: Boolean = false,
     subtitle: (CatalogEntry) -> String? = { null },
 ) {
-    val columns = ((width - inset * 2 + 16.dp) / (minimumCardWidth + 16.dp)).toInt().coerceAtLeast(2)
+    val columns = catalogColumnCount(width, inset, minimumCardWidth)
     val rowCount = (entries.size + columns - 1) / columns
     val rowKeys = stableCatalogRowKeys(entries, columns)
     items(rowCount, key = { row -> rowKeys[row] }) { row ->
-        Row(Modifier.fillMaxWidth().padding(horizontal = inset).padding(bottom = 16.dp),
+        val motion = if (animateChanges && !LocalReducedMotion.current) Modifier.animateItem(
+            fadeInSpec = tween(170), fadeOutSpec = tween(110), placementSpec = tween(200),
+        ) else Modifier
+        Row(motion.fillMaxWidth().padding(horizontal = inset).padding(bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             repeat(columns) { column ->
                 val entry = entries.getOrNull(row * columns + column)

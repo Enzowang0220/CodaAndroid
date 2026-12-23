@@ -23,6 +23,22 @@ internal object SourceAddresses {
         return b.size == 4 && (b[0].toInt() and 255) == 198 && b[1].toInt() in 18..19
     }
 
+    /** Some dual-stack gateways return a synthetic A record and a ULA or empty
+     * placeholder for AAAA. Only the A record can be a candidate. A real public
+     * answer still wins, and a mixed IPv4 answer must never enter this path. */
+    fun syntheticCandidates(answers: List<InetAddress>): List<InetAddress>? {
+        var count = 0
+        for (address in answers) {
+            if (synthetic(address)) count++
+            else if (address !is java.net.Inet6Address || !(address.isAnyLocalAddress || lan(address))) return null
+        }
+        return when (count) {
+            0 -> null
+            answers.size -> answers
+            else -> answers.filter(::synthetic)
+        }
+    }
+
     // No resolver calls when parsing an address. Avoid legacy inet_aton shorthand and octal literals.
     fun literal(value: String): InetAddress? {
         val host = value.removeSurrounding("[", "]")

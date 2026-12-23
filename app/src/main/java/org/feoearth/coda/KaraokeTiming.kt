@@ -150,7 +150,7 @@ internal object KaraokeTiming {
         }
     }
 
-    fun glyphs(line: LyricLine, reading: Boolean = false): List<KaraokeGlyphTiming> {
+    fun glyphs(line: LyricLine, reading: Boolean = false, visibleEnd: Int = line.text.length): List<KaraokeGlyphTiming> {
         if (!line.hasRenderableTiming) {
             // A single measured two-character note can project to spaced tokens ("ni hao").
             // The spaces in that reading do not turn the source note into a phrase envelope.
@@ -182,6 +182,11 @@ internal object KaraokeTiming {
             distribute(note, clusters, first, limit, interlude, leading, leading + line.text.length)
         }
 
+        // Keep the provider's full note distribution, but never extend a visible Latin
+        // word's emphasis through the hidden part of an ellipsized paragraph.
+        if (visibleEnd < line.text.length) {
+            while (clusters.isNotEmpty() && clusters.last().end > leading + visibleEnd) clusters.removeAt(clusters.lastIndex)
+        }
         val result = ArrayList<KaraokeGlyphTiming>(clusters.size)
         var boundary = line.time / 1000.0
         var wordEnd = 0
@@ -205,7 +210,10 @@ internal object KaraokeTiming {
                 wordFinish = glyph.finish
                 for (j in i + 1 until wordEnd) wordFinish = maxOf(wordFinish, clusters[j].finish)
             }
-            val word = i < wordEnd && wordEnd - wordStart > 1
+            // A truncated Latin word has no visible ending. Keep its individual notes
+            // instead of extending a group pulse far beyond the ellipsis.
+            val word = i < wordEnd && wordEnd - wordStart > 1 &&
+                !(visibleEnd < line.text.length && wordEnd == clusters.size)
             val toneStart = if (word) clusters[wordStart].onset else glyph.toneStart
             result.add(KaraokeGlyphTiming(
                 glyph.start - leading, glyph.end - leading, glyph.onset, glyph.finish, false,

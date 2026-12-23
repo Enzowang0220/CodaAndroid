@@ -40,6 +40,7 @@ class PluginLifecycleTest {
         var interrupted = false
         var onStart: (() -> Unit)? = null
         var login: ((String, String, JSONArray) -> Any?)? = null
+        var lyricLookup: ((String, JSONArray) -> Any?)? = null
         var playlists: ((String, JSONArray) -> Any?)? = null
         var profile: ((JSONObject) -> JSONObject)? = null
         var refresh: (() -> JSONObject)? = null
@@ -52,6 +53,7 @@ class PluginLifecycleTest {
                     .put("createQr", true).put("checkLogin", true).put("cancelQr", true) }
                 .also { if (profile != null) it.getJSONObject("auth@1").put("getProfile", true) }
                 .also { if (refresh != null) it.getJSONObject("auth@1").put("refreshSession", true) }
+                .also { if (lyricLookup != null) it.put("lyrics@1", JSONObject().put("getLyrics", true)) }
                 .also { if (playlists != null) it
                     .put("catalog@1", JSONObject().put("getPlaylistDetail", true))
                     .put("library@1", JSONObject().put("getLikedSongs", true).put("getUserPlaylists", true)) }
@@ -68,6 +70,7 @@ class PluginLifecycleTest {
             return JSONObject().put(source, registration(key, source))
         }
         override fun invoke(key: String, source: String, capability: String, member: String, args: JSONArray): Any? {
+            if (capability == "search@1" || capability == "lyrics@1") return requireNotNull(lyricLookup)(member, args)
             if (capability == "catalog@1" || capability == "library@1") return requireNotNull(playlists)(member, args)
             if (member in setOf("sendSmsCode", "smsLogin", "webLogin", "cancelLogin", "createQr", "checkLogin", "cancelQr"))
                 return requireNotNull(login)(key, member, args)
@@ -90,9 +93,10 @@ class PluginLifecycleTest {
     private fun PluginLifecycle.stage(version: Int, id: String = "alpha", source: String = "qq", playlists: Boolean = false): StagedPlugin =
         (packages.inspect(archive(version, id, source, playlists).inputStream(), "local") as PluginImport.Bundle).staged
 
-    private fun archive(version: Int, id: String, source: String, playlists: Boolean = false): ByteArray {
+    private fun archive(version: Int, id: String, source: String, playlists: Boolean = false, lyrics: Boolean = false): ByteArray {
         val caps = JSONArray().put("auth@1").put("search@1")
         if (playlists) caps.put("catalog@1").put("library@1")
+        if (lyrics) caps.put("lyrics@1")
         val doc = """{"coda":1,"id":"$id","main":"index.js","name":"Unit","version":"1.0.$version",
          "permissions":["storage","secrets","net"],"hosts":["example.org"],"secrets":["session"],
          "android":{"services":[{"id":"sign","source":"$source","route":"http://example.org:8899/sign",
@@ -138,6 +142,63 @@ class PluginLifecycleTest {
         } finally {
             hub.set(null, oldHub)
             gateway.set(null, oldRouter)
+        }
+    }
+
+    @Test @Config(sdk = [35])
+    fun lyricLookupCanOnlySearchForTheTrackAndHonorsRevocation() = withStore { store, engine, _ ->
+        val song = Track("100", "莫问归期", "蒋雪儿", "莫问归期", duration = 28_000)
+        val calls = mutableListOf<String>()
+        engine.lyricLookup = { member, args ->
+            calls.add(member)
+            when (member) {
+                "searchSongs" -> {
+                    assertEquals("莫问归期 蒋雪儿", args.getString(0))
+                    assertEquals(20, args.getInt(1))
+                    assertEquals(0, args.getInt(2))
+                    JSONArray("""[{"id":"123","title":"莫问归期","artist":"蒋雪儿","durationMs":28000}]""")
+                }
+                "getLyrics" -> {
+                    assertEquals("123", args.getJSONObject(0).getString("id"))
+                    val lines = listOf("夜色", "歌声", "月亮", "天边", "歌声", "远方")
+                    JSONObject().put("yrc", lines.mapIndexed { i, text ->
+                        val at = 1000L + 5000 * i
+                        "[$at,720]($at,250,0)${text.first()}(${at + 250},470,0)${text.last()}"
+                    }.joinToString("\n"))
+                }
+                else -> error(member)
+            }
+        }
+        val bytes = archive(1, "alpha", "qq", lyrics = true)
+        val staged = (store.packages.inspect(bytes.inputStream(), "local") as PluginImport.Bundle).staged
+        val grants = PluginHub.defaults(staged.manifest).withFeature("search", false)
+        store.install(staged, true, grants)
+        withRouter(store) { router ->
+            val provider = MusicProvider.QQ
+            val gateway = ProviderLyricGateway()
+            val query = LyricMatchQuery.forTrack(song).first()
+            val adapter = ScriptPlatformAdapter(provider)
+            assertTrue(router.canMatchLyrics(provider))
+            assertFalse(router.supports(provider, PlatformCapability.Search))
+            assertFalse(PluginHub.allowed(provider, "automatic"))
+            assertEquals("permission-denied", assertThrows(PluginFailure::class.java) {
+                router.call(provider, "search@1", "searchSongs", JSONArray().put("任意搜索"), null)
+            }.code)
+            runBlocking {
+                assertTrue(gateway.search(LyricSource.QQ, "任意搜索").isEmpty())
+                val hit = LyricProviderSearch(gateway).find(song, LyricSource.QQ, native = false).single()
+                assertEquals(song.title, hit.recording?.title)
+                assertTrue(hit.fullyTimed)
+            }
+            assertEquals(listOf("searchSongs", "getLyrics"), calls)
+            store.change("alpha") { it.copy(grants = grants.withFeature("lyrics", false).withFeature("search", true)) }
+            assertTrue(router.supports(provider, PlatformCapability.Search))
+            assertFalse(router.canMatchLyrics(provider))
+            assertEquals("cancelled", assertThrows(PluginFailure::class.java) { adapter.lyricCandidates(query) }.code)
+            assertEquals("permission-denied", assertThrows(PluginFailure::class.java) {
+                ScriptPlatformAdapter(provider).lyricCandidates(query)
+            }.code)
+            assertEquals(2, calls.size)
         }
     }
 

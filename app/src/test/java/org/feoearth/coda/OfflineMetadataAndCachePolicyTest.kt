@@ -33,14 +33,60 @@ class OfflineMetadataAndCachePolicyTest {
                 if (remaining == 0) return -1
                 val count = minOf(length, remaining)
                 java.util.Arrays.fill(buffer, offset, offset + count, 1.toByte())
+                // A valid signature must still go through the unknown-length size guard.
+                if (consumed == 0) "GIF8".toByteArray().copyInto(buffer, offset)
                 remaining -= count
                 consumed += count
                 return count
             }
         }
 
-        assertNull(OfflineMetadataStore.readBoundedArtwork(source, declaredLength = -1L))
-        assertEquals(maximum + 1, source.consumed)
+        val root = Files.createTempDirectory("coda-artwork-limit").toFile()
+        try {
+            val store = OfflineMetadataStore(root)
+            val url = "https://example.org/oversize.jpg"
+            assertNull(store.saveArtwork(url, source, declaredLength = maximum + 1L))
+            assertEquals(0, source.consumed)
+            assertNull(store.saveArtwork(url, source, declaredLength = -1L))
+            assertEquals(maximum + 1, source.consumed)
+            assertNull(store.artworkFile(url))
+            assertTrue(root.listFiles().orEmpty().none { it.extension == "tmp" })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun streamedArtworkHandlesShortReadsAndFailedReplacementsAtomically() {
+        val root = Files.createTempDirectory("coda-artwork-stream").toFile()
+        try {
+            val store = OfflineMetadataStore(root)
+            val url = "https://example.org/art.png"
+            val data = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47) + ByteArray(54_321) { it.toByte() }
+            val stream = object : java.io.ByteArrayInputStream(data) {
+                override fun read(bytes: ByteArray, offset: Int, length: Int): Int =
+                    if (pos == 0) 0 else super.read(bytes, offset, minOf(3, length))
+            }
+            val file = requireNotNull(store.saveArtwork(url, stream, -1))
+            assertArrayEquals(data, file.readBytes())
+            assertNull(store.saveArtwork(url, "<html>error</html>".byteInputStream(), -1))
+            val invalid = ByteArray(512 * 1024).inputStream()
+            assertNull(store.saveArtwork(url, invalid, -1))
+            assertTrue(invalid.available() > 0)
+            assertNull(store.saveArtwork(url, data.inputStream(0, 1024), data.size.toLong()))
+            assertNull(store.saveArtwork(url, data.inputStream(), data.size.toLong() - 1))
+            val interrupted = object : java.io.ByteArrayInputStream(data) {
+                override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                    if (pos > 0) throw java.io.IOException("interrupted")
+                    return super.read(bytes, offset, length)
+                }
+            }
+            assertThrows(java.io.IOException::class.java) { store.saveArtwork(url, interrupted, -1) }
+            assertArrayEquals(data, requireNotNull(store.artworkFile(url)).readBytes())
+            assertTrue(root.listFiles().orEmpty().none { it.extension == "tmp" })
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test

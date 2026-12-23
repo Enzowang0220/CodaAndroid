@@ -19,7 +19,18 @@ internal data class QueueMove(val generation: Long, val from: String, val to: St
 internal data class PlaybackQueue(
     val generation: Long = 0, val slots: List<QueueSlot> = emptyList(), val currentId: String? = null,
 ) {
-    val currentIndex: Int get() = slots.indexOfFirst { it.id == currentId }
+    // Published lists are immutable snapshots. A seek or reorder creates a new
+    // snapshot, while the dock, cover gestures and queue panel share this lookup.
+    @Volatile private var resolvedIndex = if (currentId == null) -1 else -2
+    val currentIndex: Int
+        get() {
+            val index = resolvedIndex
+            if (index != -2) return index
+            return slots.indexOfFirst { it.id == currentId }.also { resolvedIndex = it }
+        }
+
+    fun slot(id: String): QueueSlot? = if (id == currentId) slots.getOrNull(currentIndex)
+        else slots.firstOrNull { it.id == id }
 
     /** Already in playback order, including shuffle and play-next insertions. */
     fun upcoming(wrap: Boolean): Sequence<QueueSlot> {
@@ -41,8 +52,20 @@ internal data class PlaybackQueue(
         return (from to to).takeIf { from >= 0 && to >= 0 && from != to }
     }
 
-    fun preview(from: Int, to: Int): List<QueueSlot> =
-        if (move(from, to) == null) slots else slots.moving(from, to)
+    /** The lazy list only needs visible rows. Map a preview index to the
+     * original snapshot instead of copying a long queue at every crossing. */
+    fun preview(from: Int, to: Int): List<QueueSlot> {
+        if (from == to || from !in slots.indices || to !in slots.indices) return slots
+        return object : AbstractList<QueueSlot>(), RandomAccess {
+            override val size get() = slots.size
+            override fun get(index: Int): QueueSlot = slots[when {
+                index == to -> from
+                index >= from && index < to -> index + 1
+                index > to && index <= from -> index - 1
+                else -> index
+            }]
+        }
+    }
 
     /** A view in effective playback order. Moves stay keyed to the original
      * occurrence IDs and generation, even in shuffle mode. */
@@ -62,6 +85,7 @@ internal data class PlaybackQueue(
     }
 
     fun updated(order: List<QueueSlot>, current: String?): PlaybackQueue {
+        if (slots === order) return if (current == currentId) this else copy(currentId = current)
         val changed = slots.size != order.size || slots.indices.any { slots[it].id != order[it].id }
         return PlaybackQueue(generation + if (changed) 1 else 0, order, current)
     }
@@ -72,6 +96,9 @@ internal fun <T> List<T>.moving(from: Int, to: Int): List<T> =
 
 internal data class QueueArrangement(val slots: List<QueueSlot>, val permutation: List<Int>, val shuffled: Boolean) {
     val order: List<Int> get() = if (shuffled) permutation else slots.indices.toList()
+    val playbackSlots: List<QueueSlot> by lazy {
+        if (shuffled) permutation.map(slots::get) else slots
+    }
 }
 
 internal fun QueueArrangement.withMeasuredDuration(index: Int, duration: Long): QueueArrangement {

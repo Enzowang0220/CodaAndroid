@@ -20,7 +20,7 @@ internal object OfflineScope {
     const val CUSTOM_SOURCE = "custom-source"
 
     private val pluginScope = Regex("plugin-([a-z0-9._-]{1,64})-[a-f0-9]{64}")
-    fun isPlugin(scope: String?) = scope != null && pluginScope.matches(scope)
+    fun isPlugin(scope: String?) = scope != null && scope.startsWith("plugin-") && pluginScope.matches(scope)
 
     // Only completed files may use historical directories. Never reuse them as
     // grants for new requests or as a source of account credentials.
@@ -42,8 +42,15 @@ internal object OfflineScope {
 
     fun providerOf(scope: String) = scopedProvider(scope) ?: MusicProvider.of("unknown")
 
+    // Thousands of rows commonly share a scope. Memoize the parsed identity
+    // only. Its label, login state and download permissions remain live.
+    private val scopeProviders = FastLruCache<String, MusicProvider>(32, clearOnLowMemory = true)
+
     fun scopedProvider(scope: String): MusicProvider? = when {
-        isPlugin(scope) -> MusicProvider.of(scope.removePrefix("plugin-").substringBeforeLast('-'))
+        scope.startsWith("plugin-") -> scopeProviders.getOrPut(scope) {
+            if (!isPlugin(scope)) return null
+            MusicProvider.of(scope.substring("plugin-".length, scope.lastIndexOf('-')))
+        }
         scope.startsWith("kugou-") -> MusicProvider.Kugou
         scope.startsWith("qq-") -> MusicProvider.QQ
         scope.startsWith("qishui-") -> MusicProvider.Qishui

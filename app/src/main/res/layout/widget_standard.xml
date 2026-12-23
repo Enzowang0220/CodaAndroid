@@ -11,10 +11,15 @@
             android:paddingHorizontal="8dp" android:orientation="vertical">
             <TextView android:id="@+id/widget_title" android:layout_width="match_parent" android:layout_height="wrap_content"
                 style="@style/WidgetLabel" android:maxLines="1" android:ellipsize="end" android:textStyle="bold"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="11sp"
+                android:autoSizeMaxTextSize="14sp" android:autoSizeStepGranularity="1sp"
                 android:textSize="14sp" android:textColor="#FFFFFFFF" android:text="@string/app_name"/>
             <TextView android:id="@+id/widget_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
                 style="@style/WidgetLabel" android:maxLines="1" android:ellipsize="end" android:textSize="12sp"
                 android:textColor="#DDFFFFFF" android:text="@string/media_artist"/>
+            <Chronometer android:id="@+id/widget_elapsed" android:layout_width="match_parent" android:layout_height="wrap_content"
+                style="@style/WidgetLabel" android:textSize="11sp" android:fontFeatureSettings="tnum"
+                android:maxLines="1" android:ellipsize="end" android:visibility="gone"/>
         </LinearLayout>
         <ImageView android:id="@+id/widget_previous" android:layout_width="40dp" android:layout_height="44dp"
             android:src="@drawable/ic_widget_previous" android:padding="8dp"

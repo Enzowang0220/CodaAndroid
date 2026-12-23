@@ -17,7 +17,7 @@ import androidx.window.layout.WindowInfoTracker
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-/** Window coordinates, including zero-width folds. The tablet sidebar may already cover the hinge. */
+/** Window coordinates, including zero-width folds. */
 internal data class SettingsHinge(val bounds: IntRect, val vertical: Boolean) {
     fun pane(frame: IntRect): IntRect {
         if (bounds.right <= frame.left || bounds.left >= frame.right ||
@@ -41,10 +41,11 @@ internal data class SettingsHinge(val bounds: IntRect, val vertical: Boolean) {
     }
 }
 
-/** Track posture only while a single-pane surface is on screen. No position reads on flat displays. */
+/** A flat, continuous folding screen uses the entire window. Only a separating
+ * feature reserves space. Its bounds can be a zero-width line. */
 @Composable
-internal fun Modifier.avoidSeparatingHinge(): Modifier {
-    val activity = LocalActivity.current ?: return this
+internal fun rememberSeparatingHinge(): SettingsHinge? {
+    val activity = LocalActivity.current ?: return null
     val hinges = remember(activity) {
         WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity).map { info ->
             val fold = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull { it.isSeparating }
@@ -54,7 +55,12 @@ internal fun Modifier.avoidSeparatingHinge(): Modifier {
             }
         }.distinctUntilChanged()
     }
-    val hinge = hinges.collectAsStateWithLifecycle(null).value ?: return this
+    return hinges.collectAsStateWithLifecycle(null).value
+}
+
+@Composable
+internal fun Modifier.avoidSeparatingHinge(hinge: SettingsHinge? = rememberSeparatingHinge()): Modifier {
+    if (hinge == null) return this
     var origin by remember { mutableStateOf(IntOffset.Zero) }
     return onGloballyPositioned { origin = it.positionInWindow().round() }
         .layout { measurable, constraints ->

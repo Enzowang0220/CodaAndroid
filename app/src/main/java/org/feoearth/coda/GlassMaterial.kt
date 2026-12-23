@@ -37,7 +37,6 @@ internal enum class GlassRole(
     val blur: Float, val thickness: Float, val displacement: Float, val face: Float, val shadow: Int,
 ) {
     Floating(8f, 24f, 24f, .19f, 10),
-    Sidebar(12f, 20f, 22f, .29f, 10),
     Control(2f, 12f, 24f, .07f, 4),
     Search(0f, 0f, 0f, .05f, 0),
     Selection(3f, 10f, 14f, .12f, 4),

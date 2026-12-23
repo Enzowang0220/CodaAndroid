@@ -8,10 +8,17 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.text.format.DateUtils
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.graphics.ColorUtils
+
+/** Let the launcher tick at 1×. Paused, buffering and preview snapshots stay at the sampled position. */
+internal fun RemoteViews.widgetTime(state: WidgetPlayback, running: Boolean) {
+    setChronometer(R.id.widget_elapsed, state.sampledAt - state.elapsed, null, running)
+    if (!running) setTextViewText(R.id.widget_elapsed, DateUtils.formatElapsedTime(state.elapsed / 1000))
+}
 
 /** Single-size entry point shared by configuration previews and launcher rendering. */
 internal fun widgetViews(
@@ -60,8 +67,9 @@ internal class WidgetRenderer(
             setInt(id, "setImageAlpha", inkAlpha)
             if (color != null) setInt(id, "setColorFilter", color)
         }
-        fun label(id: Int, feature: WidgetContent, secondary: Boolean = false) {
-            show(id, feature in appearance.content)
+        val content = appearance.content
+        fun label(id: Int, feature: WidgetContent, secondary: Boolean = false, available: Boolean = true) {
+            show(id, available && feature in content)
             setTextColor(id, ColorUtils.setAlphaComponent(colors.ink, if (secondary) inkAlpha * 87 / 100 else inkAlpha))
         }
         val background = material.background(size)
@@ -89,11 +97,16 @@ internal class WidgetRenderer(
         action(R.id.widget_play, if (state.pauseButton) "pause" else "play")
         setImageViewBitmap(R.id.widget_play, play)
         setContentDescription(R.id.widget_play, context.getString(if (state.pauseButton) R.string.media_pause else R.string.media_play))
+        val showTime = WidgetContent.Time in content && track != null
+        val album = track?.album?.takeIf(String::isNotBlank)?.take(256)
+        val showAlbum = size == WidgetSize.Large && WidgetContent.Album in content && album != null
         if (size != WidgetSize.Compact) {
-            val content = appearance.content
             label(R.id.widget_title, WidgetContent.Title)
             label(R.id.widget_artist, WidgetContent.Artist, secondary = true)
-            show(R.id.widget_metadata, WidgetContent.Title in content || WidgetContent.Artist in content)
+            label(R.id.widget_elapsed, WidgetContent.Time, secondary = true, available = track != null)
+            widgetTime(state, running = showTime && state.ticking && !preview)
+            show(R.id.widget_metadata, WidgetContent.Title in content || WidgetContent.Artist in content ||
+                showAlbum || (size == WidgetSize.Standard && showTime))
             image(R.id.widget_previous, WidgetContent.Skip in content, colors.ink)
             image(R.id.widget_next, WidgetContent.Skip in content, colors.ink)
             setTextViewText(R.id.widget_title, track?.title?.take(256) ?: "Coda")
@@ -107,7 +120,18 @@ internal class WidgetRenderer(
             action(R.id.widget_shuffle, SHUFFLE_ACTION)
             action(R.id.widget_repeat, REPEAT_ACTION)
             label(R.id.widget_route, WidgetContent.Output, secondary = true)
-            show(R.id.widget_progress, WidgetContent.Progress in appearance.content)
+            label(R.id.widget_album, WidgetContent.Album, secondary = true, available = album != null)
+            setTextViewText(R.id.widget_album, if (showAlbum) album else "")
+            val progress = WidgetContent.Progress in content
+            show(R.id.widget_timeline, progress || showTime)
+            setViewVisibility(R.id.widget_progress, when {
+                progress -> View.VISIBLE
+                showTime -> View.INVISIBLE // Keep the two time labels at opposite edges.
+                else -> View.GONE
+            })
+            label(R.id.widget_duration, WidgetContent.Time, secondary = true, available = showTime && state.duration > 0)
+            setTextViewText(R.id.widget_duration, if (showTime && state.duration > 0)
+                DateUtils.formatElapsedTime(state.duration / 1000) else "")
             fun tint(id: Int, on: Boolean) = image(id, WidgetContent.Controls in appearance.content,
                 if (on) colors.accent else ColorUtils.setAlphaComponent(colors.ink, 170))
             tint(R.id.widget_heart, buttons.favorite)

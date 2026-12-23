@@ -88,9 +88,19 @@ internal fun FluidArtwork(trackId: String?, url: String?, animate: Boolean, play
     val refresh = rememberFluidRefreshRate()
     val scene = remember { FluidScene(targetDark) }
 
-    val loaded by produceState(remember(url) { url?.let(FluidTexture::cached) }, context, url) {
+    val ceiling = when {
+        power.lowPower || power.overheated || mode == FluidBackgroundMode.Low -> FluidQuality.Lite
+        shader != null -> FluidQuality.Shader
+        else -> FluidQuality.Mesh
+    }
+    // An API 33+ device may be using the Canvas tier for power/thermal
+    // reasons, or while the shader is still starting. Build those layers on
+    // the worker before the first draw, without restarting a decode on a tier change.
+    val needsCanvas by rememberUpdatedState(ceiling != FluidQuality.Shader || !scene.canRecordShader)
+    val initial = remember(url) { url?.let(FluidTexture::cached)?.takeIf { !needsCanvas || it.canvasReady } }
+    val loaded by produceState(initial, context, url) {
         value = if (url == null) null else try {
-            FluidTexture.load(context, url)
+            FluidTexture.load(context, url)?.also { if (needsCanvas) it.prepareCanvas() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: RuntimeException) {
@@ -99,11 +109,6 @@ internal fun FluidArtwork(trackId: String?, url: String?, animate: Boolean, play
         }
     }
 
-    val ceiling = when {
-        power.lowPower || power.overheated || mode == FluidBackgroundMode.Low -> FluidQuality.Lite
-        shader != null -> FluidQuality.Shader
-        else -> FluidQuality.Mesh
-    }
     SideEffect {
         scene.setTrack(trackId)
         scene.setCover(loaded, fade = !reduced && !power.critical)

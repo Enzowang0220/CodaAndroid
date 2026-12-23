@@ -122,12 +122,25 @@ class PerformanceEquivalenceTest {
 
     @Test
     fun fluidPixelPipelineMatchesReferenceGaussianAndFeathering() {
-        val w = 72
-        val h = 56
+        checkFluid(72, 56)
+        checkFluid(1, 1)
+        checkFluid(1, 101)
+        checkFluid(104, 1)
+        checkFluid(42, 85)
+        checkFluid(85, 86)
+        checkFluid(320, 320)
+        checkFluid(137, 185) // More than two complete passes through the row ring.
+    }
+
+    private fun checkFluid(w: Int, h: Int) {
         val input = IntArray(w * h) { i ->
             val x = i % w
             val y = i / w
-            val a = if (i % 19 == 0) 180 else 255
+            val a = when {
+                i % 19 == 0 -> 180
+                i % 13 == 0 -> 0
+                else -> 255
+            }
             val r = (x * 3 + y * 2) and 255
             val g = (255 - x * 2 + y * 5) and 255
             val b = (x * 7 xor y * 11) and 255
@@ -199,9 +212,26 @@ class PerformanceEquivalenceTest {
         val halfBuf = ByteBuffer.allocate(w * h * 8).order(ByteOrder.nativeOrder())
         FluidPixelPipeline.blurToSrgbAndHalf(fastPixels, w, h, halfBuf)
         val (fastEdge, fastMotif) = FluidPixelPipeline.buildFeatheredLayers(fastPixels, w, h)
-
+        val canvasOnly = input.copyOf()
+        FluidPixelPipeline.blurToSrgb(canvasOnly, w, h)
+        assertArrayEquals(fastPixels, canvasOnly)
+        assertEquals(0, halfBuf.position())
         for (i in fastPixels.indices) {
-            for (shift in intArrayOf(24, 16, 8, 0)) {
+            assertEquals(0x3c00, halfBuf.getShort(i * 8 + 6).toInt())
+            for (channel in 0..2) {
+                val expected = refSrgb(refLayer[i * 3 + channel])
+                val bits = halfBuf.getShort(i * 8 + channel * 2).toInt() and 0xffff
+                val exponent = bits ushr 10
+                val mantissa = bits and 1023
+                val actual = if (exponent == 0) mantissa / 16777216f
+                    else Math.scalb(1f + mantissa / 1024f, exponent - 15)
+                assertEquals(expected, actual, .00051f)
+            }
+        }
+
+        val shifts = intArrayOf(24, 16, 8, 0)
+        for (i in fastPixels.indices) {
+            for (shift in shifts) {
                 val c1 = (refColors[i] ushr shift) and 255
                 val c2 = (fastPixels[i] ushr shift) and 255
                 assertTrue("Color channel diff at $i shift $shift: $c1 vs $c2", abs(c1 - c2) <= 1)
@@ -214,6 +244,27 @@ class PerformanceEquivalenceTest {
                 val m2 = (fastMotif[i] ushr shift) and 255
                 assertTrue("Motif channel diff at $i shift $shift: $m1 vs $m2", abs(m1 - m2) <= 1)
             }
+        }
+    }
+
+    @Test
+    fun concurrentArtworkRequestsNeverShareInUseScratchArrays() {
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val inputs = List(8) { seed -> IntArray(94 * 93) { (it + seed) * 457213 } }
+            val expected = inputs.map { pixels -> pixels.copyOf().also { FluidPixelPipeline.blurToSrgb(it, 94, 93) } }
+            val results = (0 until 32).map { i ->
+                pool.submit(Callable {
+                    if (i % 3 == 0) FluidPixelPipeline.clearScratch()
+                    val index = i % inputs.size
+                    val actual = inputs[index].copyOf()
+                    FluidPixelPipeline.blurToSrgb(actual, 94, 93)
+                    assertArrayEquals(expected[index], actual)
+                })
+            }
+            results.forEach { it.get() }
+        } finally {
+            pool.shutdownNow()
         }
     }
 

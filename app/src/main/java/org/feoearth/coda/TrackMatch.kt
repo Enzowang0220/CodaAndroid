@@ -8,8 +8,8 @@ import kotlin.math.abs
 
 internal object TrackMatch {
     private val artistSplitRegex = Regex("\\s+/\\s+|[、；;]")
-    private val normCache = FastLruCache<String, String>(1024)
-    private val artistSetCache = FastLruCache<String, Set<String>>(1024)
+    private val normCache = FastLruCache<String, String>(1024, clearOnLowMemory = true)
+    private val artistSetCache = FastLruCache<String, Set<String>>(1024, clearOnLowMemory = true)
 
     fun find(track: Track, candidates: List<Track>): Track? {
         if (track.duration <= 0 || candidates.isEmpty()) return null
