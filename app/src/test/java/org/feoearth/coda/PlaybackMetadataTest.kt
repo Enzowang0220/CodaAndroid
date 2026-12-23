@@ -79,6 +79,18 @@ class PlaybackMetadataTest {
         // Version labels still have to agree.
         assertNull(TrackMatch.findCrossPlatform(target, listOf(korean.copy(title = "이 별로부터 (Live)"))))
         assertNull(TrackMatch.findCrossPlatform(target, listOf(korean.copy(artist = "태연"))))
+        // A conflicting featured performer is a different recording; an
+        // omitted credit is still tolerated.
+        val duet = target.copy(artist = "IU / Crush")
+        assertNull(TrackMatch.findCrossPlatform(duet, listOf(korean.copy(artist = "IU / Zion.T"))))
+        assertEquals(korean, TrackMatch.findCrossPlatform(duet, listOf(korean)))
+        // Both marked live is not enough: different venues are different
+        // performances, the same venue still matches.
+        val live = target.copy(title = "Unknown Planet (Live in Berlin)")
+        assertNull(TrackMatch.findCrossPlatform(live,
+            listOf(korean.copy(title = "이 별로부터 (Live in Paris)"))))
+        val berlin = korean.copy(title = "이 별로부터 (Live in Berlin)")
+        assertEquals(berlin, TrackMatch.findCrossPlatform(live, listOf(berlin)))
         // A different title in the same script is a different song, not a translation.
         val chinese = Track("123", "晴天", "周杰伦", "叶惠美", duration = 269_000)
         val otherSong = Track("qq:other", "七里香", "周杰伦", "叶惠美", duration = 269_000)
@@ -113,6 +125,16 @@ class PlaybackMetadataTest {
             listOf(other, other.copy(id = "qq:43"))
         })
         assertEquals(1, searches.size)
+
+        // The same holds for translated-title candidates: two of them on a
+        // regular query are a tie, so a later page must not eliminate one.
+        searches.clear()
+        assertNull(PlaybackMetadata(target).find { query ->
+            searches += query
+            if (query == "Unknown Planet IU") listOf(korean, korean.copy(id = "457"))
+            else listOf(korean)
+        })
+        assertEquals(listOf("Unknown Planet IU"), searches)
     }
 
     @Test fun privateFieldsCannotBeHiddenByASecondKindOrAnOpaqueWrapper() {

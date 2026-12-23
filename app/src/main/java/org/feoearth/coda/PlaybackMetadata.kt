@@ -194,10 +194,11 @@ internal class PlaybackMetadata(raw: Track) {
         }
         // No title-based match. A recording registered under a title in another
         // language can still be identified when it is the only candidate that
-        // agrees on lead artist, album and duration; ambiguity stays a miss.
-        val translated = page.distinctBy(Track::id)
+        // agrees on lead artist, album and duration. Several such candidates
+        // are a tie like any other: conclusive, and never broken by searching
+        // further, so they are returned as-is for find() to stop on.
+        return page.distinctBy(Track::id)
             .filter { translatedTitleCandidate(PlaybackMetadata(it)) }
-        return translated.takeIf { it.size == 1 }.orEmpty()
     }
 
     /**
@@ -222,6 +223,14 @@ internal class PlaybackMetadata(raw: Track) {
         if (scripts.isEmpty() || otherScripts.isEmpty() || scripts.any { it in otherScripts }) return false
         if (title.versions != other.title.versions ||
             title.variantDetails != other.title.variantDetails || editions != other.editions) return false
+        // Both marked live is not enough: different venues are different
+        // performances. Reuse the normal matcher's live-detail comparison.
+        if ("live" in title.versions &&
+            LyricMatching.liveDetail(track.title, playback = true) !=
+            LyricMatching.liveDetail(hit.title, playback = true)) return false
+        // A different featured performer is a different recording, even when
+        // the lead artist agrees; omitted credits stay tolerated.
+        if (LyricMatching.conflictingCredits(track, hit)) return false
         val album = LyricTitle.of(track.album).base
         if (album.isEmpty() || album != LyricTitle.of(hit.album).base) return false
         if (hit.duration <= 0) {

@@ -262,13 +262,7 @@ internal object LyricMatching {
             fun master(title: String) = remaster.find(title)?.value?.filter(Char::isDigit)
             if (master(track.title) != master(hit.title)) return null
             if ("live" in original.versions && "live" in other.versions) {
-                fun detail(title: String): String? {
-                    val text = LyricTextIdentity.simplified(title)
-                    val label = venue.findAll(text).map { it.groupValues[1] }.firstOrNull(liveWords::containsMatchIn)
-                        ?: if (playback) liveSuffix.find(text)?.groupValues?.get(1) else null
-                    return label?.let { LyricTextIdentity.key(liveWords.replace(it, "")) }
-                }
-                if (detail(track.title) != detail(hit.title)) return null
+                if (liveDetail(track.title, playback) != liveDetail(hit.title, playback)) return null
             }
         }
         if (playback) return match
@@ -284,6 +278,29 @@ internal object LyricMatching {
     fun match(
         track: Track, hit: Track, aliases: Map<Long, List<String>> = emptyMap(), instrumental: Boolean? = null,
     ): LyricMatch? = evaluate(track,hit,aliases,instrumental,playback = false)
+
+    /**
+     * The venue/edition detail of a live title ("Live in Berlin" -> "berlin"),
+     * or null when the title carries none. Two live recordings whose details
+     * differ are different performances, however closely the rest agrees.
+     */
+    internal fun liveDetail(title: String, playback: Boolean): String? {
+        val text = LyricTextIdentity.simplified(title)
+        val label = venue.findAll(text).map { it.groupValues[1] }.firstOrNull(liveWords::containsMatchIn)
+            ?: if (playback) liveSuffix.find(text)?.groupValues?.get(1) else null
+        return label?.let { LyricTextIdentity.key(liveWords.replace(it, "")) }
+    }
+
+    /**
+     * Whether the two credits conflict, as opposed to one side merely omitting
+     * a performer: some credited performer is unaccounted for while the other
+     * side names someone extra. This is the playback rule in [evaluate],
+     * exposed for matchers that cannot go through title matching.
+     */
+    internal fun conflictingCredits(track: Track, hit: Track): Boolean {
+        val credits = compareCredits(track, hit, emptyMap())
+        return credits.agreed < credits.total && credits.extras > 0
+    }
 
     private class Credits(val total: Int, val agreed: Int, val lead: Boolean, val extras: Int)
     private val sameArtist = Credits(1, 1, lead = true, extras = 0)
