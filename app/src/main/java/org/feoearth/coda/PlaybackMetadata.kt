@@ -40,6 +40,18 @@ private fun Track.withStageNames() = copy(artists = artists.map { person ->
     person.copy(aliases = person.aliases + person.stageNames())
 })
 
+private fun titleScripts(text: String): Set<Character.UnicodeScript> = buildSet {
+    var index = 0
+    while (index < text.length) {
+        val codePoint = Character.codePointAt(text, index)
+        val script = Character.UnicodeScript.of(codePoint)
+        if (script != Character.UnicodeScript.COMMON && script != Character.UnicodeScript.INHERITED) {
+            add(script)
+        }
+        index += Character.charCount(codePoint)
+    }
+}
+
 private fun credits(named: List<TrackArtist>, title: String): List<TrackArtist> {
     if (named.isEmpty() || named.size > 64 || named.any { !it.name.searchable() }) return emptyList()
     val guests = featured.find(title)?.groupValues?.get(1)?.let { listOf(TrackArtist(it)) }.orEmpty()
@@ -69,6 +81,12 @@ internal class PlaybackMetadata(raw: Track) {
     private val editions = title.annotations.filterTo(mutableSetOf()) { it !in plainVersions && edition.containsMatchIn(it) }
     private val combined = named.any { joinedCredit.containsMatchIn(it.name) }
 
+    private fun queryArtist(lead: TrackArtist): String = when {
+        LyricMatching.artistForms(lead.name).size > 1 -> LyricTitle.of(lead.name).searchTitle
+        combined && named.first().name.all { it.code < 128 } -> named.first().name
+        else -> lead.name
+    }
+
     fun queries(): List<String> {
         val lead = track.artists.firstOrNull() ?: return emptyList()
         if (track.duration <= 0 || title.base.isEmpty() || !track.title.searchable()) return emptyList()
@@ -76,11 +94,7 @@ internal class PlaybackMetadata(raw: Track) {
         val name = if (soundtrack.containsMatchIn(LyricTextIdentity.simplified(track.title)) ||
             featured.containsMatchIn(track.title)) plain else track.title
         val bilingual = LyricMatching.artistForms(lead.name).size > 1
-        val artist = when {
-            bilingual -> LyricTitle.of(lead.name).searchTitle
-            combined && named.first().name.all { it.code < 128 } -> named.first().name
-            else -> lead.name
-        }
+        val artist = queryArtist(lead)
         fun query(t: String, a: String) = (t.trim() + " " + a.trim()).takeSearchText(220)
         val primary = query(name, artist)
         // Only public title / performer fields. No provider data or IDs.
@@ -98,19 +112,50 @@ internal class PlaybackMetadata(raw: Track) {
         return listOfNotNull(primary, alternative)
     }
 
+    /**
+     * Last-resort query for catalogs that register a song only under a title in
+     * another language (e.g. Spotify "Unknown Planet" vs. the Korean title on
+     * NetEase): the title queries above cannot surface the recording at all.
+     * Search by artist and album instead and let best() filter the page. When
+     * the album shares the song title that query would repeat the primary one,
+     * so search the artist alone. Only public artist / album fields are used.
+     */
+    private fun fallbackQuery(regular: List<String>): String? {
+        val lead = track.artists.firstOrNull() ?: return null
+        if (track.duration <= 0 || title.base.isEmpty() || !track.title.searchable() ||
+            !track.album.searchable()) return null
+        val album = LyricTitle.of(track.album)
+        if (album.base.isEmpty()) return null
+        val artist = queryArtist(lead)
+        if (!artist.searchable()) return null
+        val query = if (album.base != title.base) {
+            (artist.trim() + " " + album.searchTitle.trim()).takeSearchText(220)
+        } else {
+            artist.trim().takeSearchText(220)
+        }
+        return query.takeIf { it.searchable() && regular.none { other -> other.equals(it, ignoreCase = true) } }
+    }
+
     private fun canComplete(hit: Track): Boolean {
         val isrc = LyricMatching.validIsrc(hit.isrc)
         if (isrc != null && LyricMatching.validIsrc(track.isrc)?.let { it != isrc } == true) return false
-        return hit.title.isBlank() || LyricMatching.titleMatches(track, hit)
+        return hit.title.isBlank() || LyricMatching.titleMatches(track, hit) ||
+            translatedTitleCandidate(PlaybackMetadata(hit), allowIncomplete = true)
     }
 
-    /** A second query is allowed on a miss, never to break a tie or replay a failed request. */
-    inline fun find(search: (String) -> List<Track>): Track? {
-        for (query in queries()) {
+    /**
+     * Further queries are allowed on a miss, never to break a tie or replay a
+     * failed request. The broader artist/album fallback runs only after every
+     * regular query has missed.
+     */
+    fun find(search: (String) -> List<Track>): Track? {
+        val regular = queries()
+        for (query in regular) {
             val winners = best(search(query))
             if (winners.isNotEmpty()) return winners.singleOrNull()
         }
-        return null
+        val fallback = fallbackQuery(regular) ?: return null
+        return best(search(fallback)).singleOrNull()
     }
 
     /** Some search results only contain IDs. Complete one bounded page, using the target's own DTOs. */
@@ -139,11 +184,57 @@ internal class PlaybackMetadata(raw: Track) {
     // Empty means a miss. A tie is conclusive and must not be broken by a broader search.
     fun best(hits: List<Track>): List<Track> {
         if (track.artists.isEmpty() || !track.canMatchPlaybackSource()) return emptyList()
-        val scores = hits.asSequence().take(PLAYBACK_HITS).filter {
+        val page = hits.asSequence().take(PLAYBACK_HITS).filter {
             it.playbackProvider != track.playbackProvider && it.canMatchPlaybackSource()
-        }.mapNotNull { hit -> match(PlaybackMetadata(hit))?.let { hit to it } }.toList()
-        val highest = scores.maxWithOrNull(recordingOrder) ?: return emptyList()
-        return scores.filter { recordingOrder.compare(it, highest) == 0 }.map { it.first }.distinctBy(Track::id)
+        }.toList()
+        val scores = page.mapNotNull { hit -> match(PlaybackMetadata(hit))?.let { hit to it } }
+        val highest = scores.maxWithOrNull(recordingOrder)
+        if (highest != null) {
+            return scores.filter { recordingOrder.compare(it, highest) == 0 }.map { it.first }.distinctBy(Track::id)
+        }
+        // No title-based match. A recording registered under a title in another
+        // language can still be identified when it is the only candidate that
+        // agrees on lead artist, album and duration; ambiguity stays a miss.
+        val translated = page.distinctBy(Track::id)
+            .filter { translatedTitleCandidate(PlaybackMetadata(it)) }
+        return translated.takeIf { it.size == 1 }.orEmpty()
+    }
+
+    /**
+     * Whether [other] could be this recording under a title in another
+     * language. The titles must share no name at all (otherwise the regular
+     * matcher already judged the pair), while lead artist, album and duration
+     * must agree closely and version/edition labels must not differ.
+     * [allowIncomplete] tolerates fields a search row has not filled in yet;
+     * completed rows are judged again by best().
+     */
+    private fun translatedTitleCandidate(other: PlaybackMetadata, allowIncomplete: Boolean = false): Boolean {
+        val hit = other.track
+        if (track.artists.isEmpty() || hit.title.isBlank()) return false
+        if (title.base.isEmpty() || other.title.base.isEmpty()) return false
+        if (title.base in other.title.names(hit.aliases) ||
+            other.title.base in title.names(track.aliases)) return false
+        // A translated title is written in a different script. Two different
+        // titles in the same script are simply two different songs, however
+        // closely artist, album and duration happen to agree.
+        val scripts = titleScripts(title.searchTitle)
+        val otherScripts = titleScripts(other.title.searchTitle)
+        if (scripts.isEmpty() || otherScripts.isEmpty() || scripts.any { it in otherScripts }) return false
+        if (title.versions != other.title.versions ||
+            title.variantDetails != other.title.variantDetails || editions != other.editions) return false
+        val album = LyricTitle.of(track.album).base
+        if (album.isEmpty() || album != LyricTitle.of(hit.album).base) return false
+        if (hit.duration <= 0) {
+            if (!allowIncomplete) return false
+        } else if (abs(track.duration - hit.duration) > 2_000) return false
+        val isrc = LyricMatching.validIsrc(hit.isrc)
+        if (isrc != null && LyricMatching.validIsrc(track.isrc)?.let { it != isrc } == true) return false
+        if ((combined || other.combined) && track.artists.size != hit.artists.size) return false
+        val lead = hit.artists.firstOrNull() ?: return allowIncomplete
+        fun forms(person: TrackArtist) = (listOf(person.name) + person.aliases)
+            .flatMap { LyricMatching.artistForms(it) }.filterTo(mutableSetOf()) { it.isNotEmpty() }
+        val expected = forms(track.artists.first())
+        return expected.isNotEmpty() && forms(lead).any { it in expected }
     }
 
     private fun match(other: PlaybackMetadata): LyricMatch? {
